@@ -126,6 +126,7 @@ base="$script_dir/../test/fixture/tiny"
 code_context=""
 shape_rules=""
 seen_designs=" "
+file_paths=""
 
 loom_ok=1
 if ! command -v loom >/dev/null 2>&1; then
@@ -149,6 +150,13 @@ for sym in $symbols; do
 ## $sym
 signature: $sig
 $body"
+            # Collect the file path from the symbol definition so the
+            # DESIGN.md walk can find the shape rule for the part it
+            # belongs to.  Extraction may name no files at all, but
+            # loom always says where a symbol lives.
+            sym_path=$(printf '%s' "$defn" | jq -r '.definitions[0].path // empty' 2>/dev/null)
+            [ -n "$sym_path" ] && file_paths="$file_paths
+$sym_path"
         fi
     fi
 
@@ -163,7 +171,7 @@ tests: $tests"
     fi
 done
 
-for f in $files; do
+for f in $files $file_paths; do
     [ -n "$f" ] || continue
     # A leading slash would push the join outside the fixture, so drop it.
     f=${f#/}
