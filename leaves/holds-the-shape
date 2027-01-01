@@ -1,13 +1,21 @@
 #!/bin/sh
-# leaves/holds-the-shape — a STAND-IN, not the rule.
+# leaves/holds-the-shape — the second rule: the code holds it.
 #
-# The real leaf reads the code memory for the places the request names, reads the
-# codebase's rules of shape, and asks one small model whether the change holds them.
-# This stand-in asks nothing: it reads `.stub.shape` from the record.
+# Reads the record on stdin and judges whether the request can be made with the
+# codebase's own rules of shape still holding.  With a `.stub.shape` field the
+# leaf answers from it, so the weave can be driven with no model and no cost.
+# Without one it reads the code index for the code the request names, reads the
+# codebase's rules of shape, and asks one small model whether the change can be
+# made.  A memory outage does not refuse the request: when the index answers
+# nothing the leaf still asks the model, on the request and the shape rules alone.
+#
+# The model and the index are reached through the environment: MODEL_URL and
+# MODEL_KEY for the model, CLICKHOUSE_LOOM_URL and CLICKHOUSE_LOOM_TOKEN, read by
+# the `loom` CLI on PATH, for the code index.
 #
 # stdin   The record, as JSON.
-# stdout  The record, with what the rule would have put on it.
-# exit    0 when it answered. 1 when the stub is not one it knows, or jq is missing.
+# stdout  The record, with the leaf's fields merged in.
+# exit    0 when it answered.  1 when a tool is missing or the model call failed.
 
 set -u
 
@@ -17,17 +25,147 @@ if ! command -v jq >/dev/null 2>&1; then
 fi
 
 record=$(cat)
-stub=$(printf '%s' "$record" | jq -r '.stub.shape // "holds"')
+stub=$(printf '%s' "$record" | jq -r '.stub.shape // ""')
 
-case "$stub" in
-    holds)
-        printf '%s' "$record" | jq -c '. + {result: "clean"}'
-        ;;
-    reshape)
-        printf '%s' "$record" | jq -c '. + {result: "reshape-needed", needs: "Put the read behind a port, so the domain still holds no IO.", reasons: ["The domain holds no IO, and this asks it to read a file: the read goes behind a port first."]}'
-        ;;
-    *)
-        echo "holds-the-shape: no such stub: $stub" >&2
-        exit 1
-        ;;
-esac
+# ── stand-in ──────────────────────────────────────────────────────────────
+if [ -n "$stub" ]; then
+    case "$stub" in
+        holds)
+            printf '%s' "$record" | jq -c '. + {result: "clean"}'
+            ;;
+        reshape)
+            printf '%s' "$record" | jq -c '. + {result: "reshape-needed", needs: "Put the read behind a port, so the domain still holds no IO.", reasons: ["The domain holds no IO, and this asks it to read a file: the read goes behind a port first."]}'
+            ;;
+        *)
+            echo "holds-the-shape: no such stub: $stub" >&2
+            exit 1
+            ;;
+    esac
+    exit 0
+fi
+
+# ── real judgment ─────────────────────────────────────────────────────────
+if ! command -v curl >/dev/null 2>&1; then
+    echo "holds-the-shape: curl is not installed" >&2
+    exit 1
+fi
+
+# The request is what the record holds under .request or .idea.  Fall back to
+# the whole record when neither is there.
+request=$(printf '%s' "$record" | jq -r '.request // .idea // empty')
+if [ -z "$request" ]; then
+    request="$record"
+fi
+
+# The code context: the places and memories the code index holds for the
+# request.  A missing or failing index leaves an empty context — a memory
+# outage must not refuse the request — so the model still judges on the request
+# and the codebase's shape rules alone.
+code_context=""
+if command -v loom >/dev/null 2>&1; then
+    code_context=$(loom context-pack "$request" 2000 2>/dev/null) || code_context=""
+fi
+if [ -z "$code_context" ]; then
+    code_context="(the code index answered nothing)"
+fi
+
+# The shape rules are the fixture's own DESIGN.md.  The record names the repo
+# under .repo, but resolving that name to a checkout is not done yet, so the
+# fixture stands in for every repo.
+script_dir=$(cd "$(dirname "$0")" && pwd -P)
+design="$script_dir/../test/fixture/tiny/DESIGN.md"
+if [ ! -f "$design" ]; then
+    echo "holds-the-shape: the shape rules are not at $design" >&2
+    exit 1
+fi
+shape_rules=$(cat "$design")
+
+model_url="${MODEL_URL:-}"
+model_key="${MODEL_KEY:-}"
+model="${MODEL:-deepseek/deepseek-chat}"
+
+if [ -z "$model_url" ]; then
+    echo "holds-the-shape: MODEL_URL is not set in the environment" >&2
+    exit 1
+fi
+if [ -z "$model_key" ]; then
+    echo "holds-the-shape: MODEL_KEY is not set in the environment" >&2
+    exit 1
+fi
+
+# The system message: the codebase's rules of shape, and an instruction that
+# says which rule this leaf judges and what shape the answer takes.
+system_msg="You judge whether a change request can be made with a codebase's own rules of shape still holding.
+
+The codebase's rules of shape:
+$shape_rules
+
+One rule applies: a change request that cannot be made with the codebase's rules of shape still holding is a reshape needed, and the rule that must be made true first is named.
+
+You see the request and the code the request names.  Answer as one JSON object, with no other text.
+
+When the code holds the request, answer:
+  {\"result\": \"clean\"}
+
+When the code cannot hold it, answer:
+  {\"result\": \"reshape-needed\", \"needs\": \"<the reshape, in one sentence>\", \"reasons\": [\"<why the code cannot hold it>\"]}"
+
+# The user message: the request, then the code the request names.
+user_msg="The request:
+$request
+
+The code the request names, from the code index:
+$code_context"
+
+# Build the JSON payload.
+payload=$(jq -n \
+    --arg model "$model" \
+    --arg system "$system_msg" \
+    --arg user "$user_msg" \
+    '{
+        model: $model,
+        messages: [
+            {role: "system", content: $system},
+            {role: "user", content: $user}
+        ],
+        stream: false
+    }')
+
+reply=$(curl -sS --max-time 120 \
+    -H "Authorization: Bearer $model_key" \
+    -H "Content-Type: application/json" \
+    -d "$payload" \
+    "$model_url/v1/chat/completions" 2>&1) || {
+    rc=$?
+    echo "holds-the-shape: the model call failed (curl exit $rc)" >&2
+    printf '%s\n' "$reply" >&2
+    exit 1
+}
+
+# Extract the model's text answer.
+answer=$(printf '%s' "$reply" | jq -r '.choices[0].message.content // empty')
+if [ -z "$answer" ]; then
+    echo "holds-the-shape: the model answered nothing, or the reply was not what was expected" >&2
+    printf '%s\n' "$reply" >&2
+    exit 1
+fi
+
+# Strip markdown fences if the model wrapped the JSON.
+cleaned=$(printf '%s' "$answer" | sed -E 's/^```(json)?[[:space:]]*//; s/```[[:space:]]*$//')
+
+# Parse the cleaned answer and merge the recognised fields into the record.
+judgment=$(printf '%s' "$cleaned" | jq -c '{result, needs, reasons} | with_entries(select(.value != null))' 2>&1) || {
+    echo "holds-the-shape: the model answered with something that is not the expected JSON" >&2
+    printf '%s\n' "$cleaned" >&2
+    exit 1
+}
+
+result=$(printf '%s' "$judgment" | jq -r '.result // empty')
+if [ -z "$result" ]; then
+    echo "holds-the-shape: the model answer carried no result" >&2
+    printf '%s\n' "$cleaned" >&2
+    exit 1
+fi
+
+printf '%s' "$record" | jq -c ". + $judgment"
+exit 0
