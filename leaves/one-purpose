@@ -51,6 +51,8 @@ model_url="${MODEL_URL:-}"
 model_key="${MODEL_KEY:-}"
 model="${MODEL:-deepseek/deepseek-chat}"
 
+# MODEL_URL is the base, e.g. https://openrouter.ai/api — the leaf appends /v1/chat/completions.
+
 if [ -z "$model_url" ]; then
     echo "one-purpose: MODEL_URL is not set in the environment" >&2
     exit 1
