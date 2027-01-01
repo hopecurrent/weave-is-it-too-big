@@ -36,10 +36,16 @@ set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 ROOT=$(cd "$HERE/.." && pwd -P)
-HOST_FILE="$ROOT/is-it-too-big.json"
-
+# stol is a native Windows binary — it cannot read MSYS paths like /d/...
+# Convert to Windows-native form when cygpath is available.
+if command -v cygpath >/dev/null 2>&1; then
+  HOST_FILE=$(cygpath -m "$ROOT/is-it-too-big.json")
+  DATA=$(cygpath -m "$ROOT/itb-integration-test.journal")
+else
+  HOST_FILE="$ROOT/is-it-too-big.json"
+  DATA="$ROOT/itb-integration-test.journal"
+fi
 PORT=4299
-DATA="$ROOT/itb-integration-test.journal"
 LOG="${TMPDIR:-/tmp}/itb-integration-test.stol.log"
 REPO=hopecurrent/weave-is-it-too-big
 
