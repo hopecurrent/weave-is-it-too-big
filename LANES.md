@@ -5,7 +5,7 @@ and closes with a commit that changes its row.
 
 | id | what it covers | whose | state | waits on | branch | doc |
 |---|---|---|---|---|---|---|
-| 1 | the stand-in index and the fixture it answers from | session | done | — | `work/1-the-stand-in-index` | `test/stand-in-index`, `test/fixture/tiny` |
+| 1 | the stand-in index and the fixture it answers from | session | done | — | `main` | `test/stand-in-index`, `test/fixture/tiny` |
 | 2 | the contract suite: one suite run against the stand-in, and against a real loom loaded with the same fixture | session | open | 1 | — | `test/contract` |
 | 3 | `lib/loom`: the one door to the code index, its address and token from the environment | session | open | 2 | — | `lib/loom` |
 | 4 | the real `leaves/one-purpose`: one small model call, the rule and the request | session | waiting | 8 | — | `leaves/one-purpose` |
@@ -14,6 +14,8 @@ and closes with a commit that changes its row.
 | 7 | the adapter repo: the operations, the org and namespace and agent, the token's scope, and the fixture and the suite it owns | session | waiting | 6 | — | `hopecurrent/loom-adapter` |
 | 8 | a model address and key in a leaf's environment | owner | open | — | — | the vault |
 | 9 | the gate judges for real: rules 1 and 2 together, on the fixture, with no stub | session | waiting | 4, 5 | — | this repo's cases, made real |
+
+Lane 1 closed with the merge on `main`. A lane's worktree lives only while the lane is open.
 
 ## The order
 
