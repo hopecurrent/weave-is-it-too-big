@@ -4,18 +4,25 @@
 # Reads the record on stdin and judges whether the request can be made with the
 # codebase's own rules of shape still holding.  With a `.stub.shape` field the
 # leaf answers from it, so the weave can be driven with no model and no cost.
-# Without one it reads the code index for the code the request names, reads the
-# codebase's rules of shape, and asks one small model whether the change can be
-# made.  A memory outage does not refuse the request: when the index answers
-# nothing the leaf still asks the model, on the request and the shape rules alone.
+#
+# Without one, it works the mechanical pattern, in this order:
+#   1. a small model call pulls the file paths and symbol names out of the
+#      request text;
+#   2. for each symbol, `loom symbol NAME` gives its definition and
+#      `loom impact NAME` gives its callers and its tests;
+#   3. for each file, the nearest DESIGN.md above it gives the shape rule;
+#   4. one model call compares the change against the rules it gathered.
+# The model does no discovery: the leaf hands it the code and the rule, and
+# asks whether the one breaks the other.  A missing index leaves an empty code
+# context, so the model still judges on the request and the shape rules alone.
 #
 # The model and the index are reached through the environment: MODEL_URL and
-# MODEL_KEY for the model, CLICKHOUSE_LOOM_URL and CLICKHOUSE_LOOM_TOKEN, read by
-# the `loom` CLI on PATH, for the code index.
+# MODEL_KEY for the model, CLICKHOUSE_LOOM_URL and CLICKHOUSE_LOOM_TOKEN, read
+# by the `loom` CLI on PATH, for the code index.
 #
 # stdin   The record, as JSON.
 # stdout  The record, with the leaf's fields merged in.
-# exit    0 when it answered.  1 when a tool is missing or the model call failed.
+# exit    0 when it answered.  1 when a tool is missing or a call failed.
 
 set -u
 
@@ -50,36 +57,6 @@ if ! command -v curl >/dev/null 2>&1; then
     exit 1
 fi
 
-# The request is what the record holds under .request or .idea.  Fall back to
-# the whole record when neither is there.
-request=$(printf '%s' "$record" | jq -r '.request // .idea // empty')
-if [ -z "$request" ]; then
-    request="$record"
-fi
-
-# The code context: the places and memories the code index holds for the
-# request.  A missing or failing index leaves an empty context — a memory
-# outage must not refuse the request — so the model still judges on the request
-# and the codebase's shape rules alone.
-code_context=""
-if command -v loom >/dev/null 2>&1; then
-    code_context=$(loom context-pack "$request" 2000 2>/dev/null) || code_context=""
-fi
-if [ -z "$code_context" ]; then
-    code_context="(the code index answered nothing)"
-fi
-
-# The shape rules are the fixture's own DESIGN.md.  The record names the repo
-# under .repo, but resolving that name to a checkout is not done yet, so the
-# fixture stands in for every repo.
-script_dir=$(cd "$(dirname "$0")" && pwd -P)
-design="$script_dir/../test/fixture/tiny/DESIGN.md"
-if [ ! -f "$design" ]; then
-    echo "holds-the-shape: the shape rules are not at $design" >&2
-    exit 1
-fi
-shape_rules=$(cat "$design")
-
 model_url="${MODEL_URL:-}"
 model_key="${MODEL_KEY:-}"
 model="${MODEL:-deepseek/deepseek-chat}"
@@ -88,70 +65,175 @@ if [ -z "$model_url" ]; then
     echo "holds-the-shape: MODEL_URL is not set in the environment" >&2
     exit 1
 fi
-if [ -z "$model_key" ]; then
-    echo "holds-the-shape: MODEL_KEY is not set in the environment" >&2
+
+# The request is what the record holds under .request or .idea.  Fall back to
+# the whole record when neither is there.
+request=$(printf '%s' "$record" | jq -r '.request // .idea // empty')
+if [ -z "$request" ]; then
+    request="$record"
+fi
+
+# ask <system> <user> — one chat call, and the model's text answer on stdout.
+# Returns 1 when the call could not be made, and prints nothing then.
+ask() {
+    _system=$1
+    _user=$2
+    _payload=$(jq -n \
+        --arg model "$model" \
+        --arg system "$_system" \
+        --arg user "$_user" \
+        '{
+            model: $model,
+            messages: [
+                {role: "system", content: $system},
+                {role: "user", content: $user}
+            ],
+            stream: false
+        }')
+    _reply=$(curl -sS --max-time 120 \
+        -H "Authorization: Bearer $model_key" \
+        -H "Content-Type: application/json" \
+        -d "$_payload" \
+        "$model_url/v1/chat/completions" 2>/dev/null) || return 1
+    printf '%s' "$_reply" | jq -r '.choices[0].message.content // empty' 2>/dev/null
+}
+
+# ── 1. read the places out of the request ─────────────────────────────────
+# One small model call, on the request text alone, for the file paths and the
+# symbol names it mentions.  A failed call is a failure of the leaf, not a
+# verdict on the request, so it exits 1.
+extract_system='Extract every file path and symbol name from this request. Answer as JSON: {"files": [...], "symbols": [...]}. Nothing else.'
+
+extract_reply=$(ask "$extract_system" "$request") || {
+    echo "holds-the-shape: the extraction model call failed" >&2
+    exit 1
+}
+if [ -z "$extract_reply" ]; then
+    echo "holds-the-shape: the extraction model answered nothing" >&2
     exit 1
 fi
 
-# The system message: the codebase's rules of shape, and an instruction that
-# says which rule this leaf judges and what shape the answer takes.
+extract_clean=$(printf '%s' "$extract_reply" | sed -E 's/^```(json)?[[:space:]]*//; s/```[[:space:]]*$//')
+files=$(printf '%s' "$extract_clean" | jq -r '(.files // [])[]' 2>/dev/null) || files=""
+symbols=$(printf '%s' "$extract_clean" | jq -r '(.symbols // [])[]' 2>/dev/null) || symbols=""
+
+# ── 2 and 3. read the code and the shape rule ─────────────────────────────
+# The fixture stands in for every repo: resolving the record's `.repo` name to
+# a checkout is not done yet, so every file path is looked up under the fixture.
+script_dir=$(cd "$(dirname "$0")" && pwd -P)
+base="$script_dir/../test/fixture/tiny"
+
+code_context=""
+shape_rules=""
+seen_designs=" "
+
+loom_ok=1
+if ! command -v loom >/dev/null 2>&1; then
+    loom_ok=0
+fi
+
+# Newline is the only separator, so a name keeps any spaces it has.
+old_ifs=$IFS
+IFS='
+'
+for sym in $symbols; do
+    [ -n "$sym" ] || continue
+    [ "$loom_ok" = 1 ] || continue
+
+    defn=$(loom symbol "$sym" 2>/dev/null) || defn=""
+    if [ -n "$defn" ]; then
+        sig=$(printf '%s' "$defn" | jq -r '.definitions[0].signature // empty' 2>/dev/null)
+        body=$(printf '%s' "$defn" | jq -r '.definitions[0].body // empty' 2>/dev/null)
+        if [ -n "$sig" ] || [ -n "$body" ]; then
+            code_context="$code_context
+## $sym
+signature: $sig
+$body"
+        fi
+    fi
+
+    imp=$(loom impact "$sym" 2>/dev/null) || imp=""
+    if [ -n "$imp" ]; then
+        callers=$(printf '%s' "$imp" | jq -c '.impacted_symbols // []' 2>/dev/null)
+        tests=$(printf '%s' "$imp" | jq -c '.impacted_tests // []' 2>/dev/null)
+        code_context="$code_context
+## $sym impact
+callers: $callers
+tests: $tests"
+    fi
+done
+
+for f in $files; do
+    [ -n "$f" ] || continue
+    # A leading slash would push the join outside the fixture, so drop it.
+    f=${f#/}
+    dir=$(dirname "$base/$f")
+    design=""
+    while :; do
+        if [ -f "$dir/DESIGN.md" ]; then
+            design="$dir/DESIGN.md"
+            break
+        fi
+        [ "$dir" = "$base" ] && break
+        [ "$dir" = "/" ] && break
+        [ "$dir" = "." ] && break
+        parent=$(dirname "$dir")
+        [ "$parent" = "$dir" ] && break
+        dir="$parent"
+    done
+    if [ -n "$design" ]; then
+        case "$seen_designs" in
+            *" $design "*)
+                ;;
+            *)
+                seen_designs="$seen_designs$design "
+                rule=$(awk '/^## [^#]/{ s = ($0 ~ /[Ss]hape/); next } s{ print }' "$design")
+                [ -n "$rule" ] || rule=$(cat "$design")
+                shape_rules="$shape_rules
+# $design
+$rule"
+                ;;
+        esac
+    fi
+done
+IFS=$old_ifs
+
+# ── 4. ask one question ───────────────────────────────────────────────────
+# The system message carries the rules of shape and the code the request names;
+# the user message is the request.  The model compares one against the other and
+# answers one bit.
 system_msg="You judge whether a change request can be made with a codebase's own rules of shape still holding.
 
 The codebase's rules of shape:
-$shape_rules
+${shape_rules:-(no shape rule was found for the places this request names)}
 
 One rule applies: a change request that cannot be made with the codebase's rules of shape still holding is a reshape needed, and the rule that must be made true first is named.
 
-You see the request and the code the request names.  Answer as one JSON object, with no other text.
+The code the request names, from the code index:
+${code_context:-(the code index answered nothing)}
+
+Compare the change the request asks for against the rules above.  Answer as one JSON object, with no other text.
 
 When the code holds the request, answer:
-  {\"result\": \"clean\"}
+  {\"result\": \"clean\", \"needs\": null}
 
 When the code cannot hold it, answer:
   {\"result\": \"reshape-needed\", \"needs\": \"<the reshape, in one sentence>\", \"reasons\": [\"<why the code cannot hold it>\"]}"
 
-# The user message: the request, then the code the request names.
 user_msg="The request:
-$request
+$request"
 
-The code the request names, from the code index:
-$code_context"
-
-# Build the JSON payload.
-payload=$(jq -n \
-    --arg model "$model" \
-    --arg system "$system_msg" \
-    --arg user "$user_msg" \
-    '{
-        model: $model,
-        messages: [
-            {role: "system", content: $system},
-            {role: "user", content: $user}
-        ],
-        stream: false
-    }')
-
-reply=$(curl -sS --max-time 120 \
-    -H "Authorization: Bearer $model_key" \
-    -H "Content-Type: application/json" \
-    -d "$payload" \
-    "$model_url/v1/chat/completions" 2>&1) || {
-    rc=$?
-    echo "holds-the-shape: the model call failed (curl exit $rc)" >&2
-    printf '%s\n' "$reply" >&2
+reply=$(ask "$system_msg" "$user_msg") || {
+    echo "holds-the-shape: the model call failed" >&2
     exit 1
 }
-
-# Extract the model's text answer.
-answer=$(printf '%s' "$reply" | jq -r '.choices[0].message.content // empty')
-if [ -z "$answer" ]; then
+if [ -z "$reply" ]; then
     echo "holds-the-shape: the model answered nothing, or the reply was not what was expected" >&2
-    printf '%s\n' "$reply" >&2
     exit 1
 fi
 
 # Strip markdown fences if the model wrapped the JSON.
-cleaned=$(printf '%s' "$answer" | sed -E 's/^```(json)?[[:space:]]*//; s/```[[:space:]]*$//')
+cleaned=$(printf '%s' "$reply" | sed -E 's/^```(json)?[[:space:]]*//; s/```[[:space:]]*$//')
 
 # Parse the cleaned answer and merge the recognised fields into the record.
 judgment=$(printf '%s' "$cleaned" | jq -c '{result, needs, reasons} | with_entries(select(.value != null))' 2>&1) || {

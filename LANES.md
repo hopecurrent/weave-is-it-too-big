@@ -14,7 +14,7 @@ commit that changes its row.
 | 7b | adapter: contract suite against real loom | done | — | `main` | `stol-adapter-loom/test/contract-test` |
 | 8 | model address + key in leaf env | done | — | — | Ollama `gpt-oss:20b` |
 | 9 | gate judges for real (first run) | done | — | `main` | three records, all processed |
-| 10 | `holds-the-shape`: mechanical context pattern | open | — | — | `leaves/holds-the-shape`, `design/mechanical-context-pattern.md` |
+| 10 | `holds-the-shape`: mechanical context pattern | done | — | `work/mechanical-context` | `leaves/holds-the-shape`, `design/mechanical-context-pattern.md` |
 | 11 | `one-purpose`: tighten prompt for multi-purpose detection | done | — | `work/tighten-one-purpose` | `leaves/one-purpose` |
 | 12 | test case: two-purpose request refused | open | 11 | — | `cases/` |
 | 13 | test case: shape violation caught | open | 10 | — | `cases/` |
@@ -24,12 +24,9 @@ Lanes 2, 3, 7c folded into 7a/7b/7d. Lanes 8 and 9 closed with the first real ru
 
 ## The order
 
-10 and 11 are independent — they change different files. 10 needs the design note
-(`design/mechanical-context-pattern.md`, on `main`). 12 waits on 11. 13 waits on 10. 14 runs
-last, after everything else lands.
+10 and 11 are done. 12 waits on 11. 13 waits on 10. 14 runs last.
 
-Wave A: 10, 11 (parallel)
-Wave B: 12, 13 (after 10 and 11)
+Wave B: 12, 13 (parallel, after 10 and 11)
 Wave C: 14 (cleanup)
 
 ## What each lane is for
