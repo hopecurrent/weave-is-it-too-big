@@ -146,6 +146,10 @@ reply=$(curl -sS --max-time 120 \
     exit 1
 }
 
+# The reply's own accounting: how many tokens the call cost.  A reply that
+# carries no usage counts as nothing.
+tokens_spent=$(printf '%s' "$reply" | jq -r '.usage.total_tokens // 0' 2>/dev/null) || tokens_spent=0
+
 # Extract the model's text answer.
 answer=$(printf '%s' "$reply" | jq -r '.choices[0].message.content // empty')
 if [ -z "$answer" ]; then
@@ -170,5 +174,5 @@ if [ -z "$judgment" ]; then
     exit 1
 fi
 
-printf '%s' "$record" | jq -c ". + $judgment"
+printf '%s' "$record" | jq -c --argjson tokens "$tokens_spent" ". + $judgment + {tokens_spent: \$tokens}"
 exit 0
