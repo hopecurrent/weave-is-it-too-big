@@ -1,10 +1,86 @@
 #!/bin/sh
 # leaves/hears-verdict — the adapter that hears each verdict the weave says.
 #
-# A stand-in for whatever hears a verdict in the real run: it appends each event to
-# verdicts.log, one line each, so the test can see that the verdict was said without
-# asking the stol for the record.
+# Each verdict is written to ClickHouse Loom as a memory, keyed by the repository
+# and the record, so the next reader of the files it concerns finds it.  A verdict
+# the loom cannot take is appended to verdicts.log, one line each, so nothing said
+# is lost while the loom is down.
+#
+# stdin   the event, as JSON (a CloudEvent the stol said)
+# stdout  nothing
+# exit    0 when the memory was written, or the line was logged.  1 when both failed.
 
 set -u
-cat >> verdicts.log
-echo >> verdicts.log
+
+# The org, namespace and agent every loom call is made as.  Fixed for this adapter.
+ORG=hopecurrent
+NAMESPACE=engineering
+AGENT=design-loop
+
+# The timeout, in seconds, for one request.
+TIMEOUT=30
+
+warn() {
+    printf 'hears-verdict: %s\n' "$1" >&2
+}
+
+# write_memory — POST the event as a loom memory.  0 when it landed, 1 when not.
+write_memory() {
+    command -v curl >/dev/null 2>&1 || { warn "curl is not on PATH"; return 1; }
+    command -v jq >/dev/null 2>&1 || { warn "jq is not on PATH"; return 1; }
+    [ -n "${CLICKHOUSE_LOOM_URL:-}" ] || { warn "CLICKHOUSE_LOOM_URL is not set"; return 1; }
+    [ -n "${CLICKHOUSE_LOOM_TOKEN:-}" ] || { warn "CLICKHOUSE_LOOM_TOKEN is not set"; return 1; }
+    printf '%s' "$event" | jq -e . >/dev/null 2>&1 || { warn "the event on stdin is not JSON"; return 1; }
+
+    # The repository the verdict is about, and the record.  A key is unique in a
+    # namespace, so the repository is named in it and issue 12 of two repositories
+    # is two memories.  The event's `source` names the weave when neither variable
+    # is set.
+    repo="${CLICKHOUSE_LOOM_REPO:-${WEAVE_REPO:-}}"
+    [ -n "$repo" ] || repo=$(printf '%s' "$event" | jq -r '.source // ""')
+    id=$(printf '%s' "$event" | jq -r '.id // ""')
+    [ -n "$id" ] || { warn "the event carries no id; no key can be made"; return 1; }
+    key="verdict/$repo/$id"
+
+    # The files the verdict concerns: its own `files` or `touches`, or none.
+    files=$(printf '%s' "$event" | jq -c '[ .files, .touches, .request.files, .request.touches, .data.record.files, .data.record.touches ] | map(select(type == "array")) | (.[0] // [])' 2>/dev/null) || files="[]"
+    [ -n "$files" ] || files="[]"
+
+    # The event, whole, as the value: a JSON string, so no field is lost.
+    body=$(jq -nc --arg org "$ORG" --arg ns "$NAMESPACE" --arg agent "$AGENT" --arg key "$key" --arg value "$event" --argjson files "$files" '{org: $org, namespace: $ns, agent: $agent, memory_key: $key, value: $value, files: $files}')
+    [ -n "$body" ] || { warn "the request body could not be built"; return 1; }
+
+    url="${CLICKHOUSE_LOOM_URL%/}/v1/memory.set"
+    out=$(curl -sS -m "$TIMEOUT" -w '\n%{http_code}' -X POST "$url" -H "Authorization: Bearer $CLICKHOUSE_LOOM_TOKEN" -H "Content-Type: application/json" --data "$body" 2>/dev/null) || { warn "could not reach loom at $url"; return 1; }
+    code=$(printf '%s\n' "$out" | tr -d '\r' | tail -n 1)
+    case "$code" in
+        2*) return 0 ;;
+        *)
+            warn "loom answered HTTP $code"
+            return 1
+            ;;
+    esac
+}
+
+# log_line — append the event to verdicts.log, one line each.  0 when written.
+log_line() {
+    printf '%s\n' "$event" >>verdicts.log
+}
+
+event=$(cat)
+if [ -z "$event" ]; then
+    warn "nothing on stdin; no verdict to keep"
+    exit 0
+fi
+
+if write_memory; then
+    exit 0
+fi
+
+warn "loom could not take the verdict; logging it instead"
+if log_line 2>/dev/null; then
+    exit 0
+fi
+
+warn "could not write verdicts.log either; the verdict is lost"
+exit 1

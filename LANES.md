@@ -20,6 +20,7 @@ commit that changes its row.
 | 13 | test case: shape violation caught | open | 10 | — | `cases/` |
 | 14 | README + LANES cleanup (stale text) | open | — | — | `README.md`, `LANES.md`, `work/README.md` |
 | W1 | cost tracking: `tokens_spent` on both leaves | done | — | `work/cost-ledger` | `leaves/one-purpose`, `leaves/holds-the-shape` |
+| W2 | the verdict adapter writes a loom memory, with `verdicts.log` as its fallback | done | — | `work/verdict-adapter` | `leaves/hears-verdict` |
 
 Lanes 2, 3, 7c folded into 7a/7b/7d. Lanes 8 and 9 closed with the first real run.
 
