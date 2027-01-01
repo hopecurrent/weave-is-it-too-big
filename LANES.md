@@ -1,43 +1,50 @@
 # Lanes
 
-The work in progress, in one table. A row is one line; the doc says more. A lane opens, starts
-and closes with a commit that changes its row.
+The work in progress, in one table. A row is one line. A lane opens, starts and closes with a
+commit that changes its row.
 
-| id | what it covers | whose | state | waits on | branch | doc |
-|---|---|---|---|---|---|---|
-| 1 | the stand-in index and the fixture it answers from | session | done | — | `main` | `test/stand-in-index`, `test/fixture/tiny` |
-| 2 | the contract suite: one suite run against the stand-in, and against a real loom loaded with the same fixture | session | open | 1 | — | `test/contract` |
-| 3 | `lib/loom`: the one door to the code index, its address and token from the environment | session | open | 2 | — | `lib/loom` |
-| 4 | the real `leaves/one-purpose`: one small model call, the rule and the request | session | done | — | `work/real-one-purpose` | `leaves/one-purpose` |
-| 5 | the real `leaves/holds-the-shape`: the code slice and the shape rules, one small model call | session | done | — | `work/real-holds-shape` | `leaves/holds-the-shape` |
-| 6 | the stol decision that draws the adapter line: what ships with stol, what is its own repo | owner | open | — | — | a decision in `hopecurrent/stol` |
-| 7 | the adapter repo: the operations, the org and namespace and agent, the token's scope, and the fixture and the suite it owns | session | waiting | 6 | — | `hopecurrent/loom-adapter` |
-| 8 | a model address and key in a leaf's environment | owner | open | — | — | the vault |
-| 9 | the gate judges for real: rules 1 and 2 together, on the fixture, with no stub | session | waiting | 4, 5 | — | this repo's cases, made real |
+| id | what it covers | state | waits on | branch | doc |
+|---|---|---|---|---|---|
+| 1 | the stand-in index and the fixture | done | — | `main` | — |
+| 4 | the real `leaves/one-purpose` | done | — | `main` | `leaves/one-purpose` |
+| 5 | the real `leaves/holds-the-shape` | done | — | `main` | `leaves/holds-the-shape` |
+| 6 | the adapter-line decision in stol | done | — | `main` | `stol/design/decisions/0063` |
+| 7a | adapter repo + CLI (`loom`) | done | — | `main` | `stol-adapter-loom/loom` |
+| 7d | adapter: `symbol` and `impact` ops | done | — | `main` | `stol-adapter-loom/loom` |
+| 7b | adapter: contract suite against real loom | done | — | `main` | `stol-adapter-loom/test/contract-test` |
+| 8 | model address + key in leaf env | done | — | — | Ollama `gpt-oss:20b` |
+| 9 | gate judges for real (first run) | done | — | `main` | three records, all processed |
+| 10 | `holds-the-shape`: mechanical context pattern | open | — | — | `leaves/holds-the-shape`, `design/mechanical-context-pattern.md` |
+| 11 | `one-purpose`: tighten prompt for multi-purpose detection | open | — | — | `leaves/one-purpose` |
+| 12 | test case: two-purpose request refused | open | 11 | — | `cases/` |
+| 13 | test case: shape violation caught | open | 10 | — | `cases/` |
+| 14 | README + LANES cleanup (stale text) | open | — | — | `README.md`, `LANES.md`, `work/README.md` |
 
-Lane 1 closed with the merge on `main`. A lane's worktree lives only while the lane is open.
+Lanes 2, 3, 7c folded into 7a/7b/7d. Lanes 8 and 9 closed with the first real run.
 
 ## The order
 
-1 is done. 2 next, then 3, then 5. 4 runs beside them once 8 is answered. 9 closes the first
-real judgment. 6 opens 7, and 7 takes the fixture and the contract suite with it, since the
-adapter owns the contract they prove.
+10 and 11 are independent — they change different files. 10 needs the design note
+(`design/mechanical-context-pattern.md`, on `main`). 12 waits on 11. 13 waits on 10. 14 runs
+last, after everything else lands.
+
+Wave A: 10, 11 (parallel)
+Wave B: 12, 13 (after 10 and 11)
+Wave C: 14 (cleanup)
 
 ## What each lane is for
 
-1 and 2 are the test scaffolding every coding weave needs: a codebase small enough to know by
-heart, and a stand-in for the index, so a rule can be developed and tested with no server, no
-network and no nondeterminism. 3 is the seam a leaf uses, so no leaf talks to the index directly.
+10 rewrites `holds-the-shape` to call `loom symbol` and `loom impact` instead of
+`context-pack`, read shape rules from DESIGN.md, and assemble a tight prompt where the model
+compares two mechanical artifacts. The pattern is in `design/mechanical-context-pattern.md`.
 
-4 and 5 are the two rules, made real. 4 needs no code at all, which is why it is cheap and why
-it is the first rule. 5 needs the code slice, so it waits on 3.
+11 tightens the `one-purpose` prompt. The first run showed the model passing a two-purpose
+request as `clean`. The system message needs explicit examples of what two-purpose looks like,
+and a rule that says "a sentence joined by AND is two purposes until proven otherwise."
 
-6 and 7 are the line between stol and the adapter: stol keeps the language and the seam, the
-adapter keeps the service's operations and its own tests.
+12 and 13 are new `stol test` cases. 12 posts a two-purpose request without a stub and
+expects `too-big`. 13 posts an IO-in-domain request without a stub and expects
+`reshape-needed`. Both exercise the real leaves through stol's test harness.
 
-8 is not code. A leaf reaches a model through one helper with the address and the key in its
-environment, and there is none today, so the gate cannot judge anything for real until it is
-there.
-
-9 is the point of all of it: the gate judging a request on its own, with no stub, on a codebase
-it can see.
+14 removes stale text: the README's "What is not real yet," old lane rows 2/3/6/7/8/9, and
+the old ordering paragraph. The map in `work/README.md` needs the same.
