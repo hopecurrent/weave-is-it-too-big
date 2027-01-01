@@ -68,6 +68,18 @@ stol --host is-it-too-big.json
 
 `stol check` prints every fault and exits 0 when there is none. `stol test` runs each case with no command run and no wait. `stol --host` serves the weave on the port the threading names.
 
+## Loading the rules
+
+The gate reads its two rules from loom, not from the file beside this one. They sit there as one knowledge document, tagged `rules:hopecurrent/weave-is-it-too-big`. A person loads them once, by hand.
+
+```sh
+sh scripts/load-rules
+```
+
+The script reads `guidelines/too-big.tsv` and posts the whole text to the loom named by `CLICKHOUSE_LOOM_URL`, with `CLICKHOUSE_LOOM_TOKEN` as the bearer header. Both come from the environment, or from a `.env` at the repository root. It exits 0 when loom took the document, and 1 on any failure. Running it again versions the same document rather than adding a second.
+
+The minimizer reads a weave's rules back with that tag and proposes a change to them, so this step is the one that puts the rules where a rule change can reach the gate.
+
 ## The language
 
 A weave is written in weavecode. [The guide](https://github.com/hopecurrent/stol/blob/main/guides/weavecode.md) says the language, and the `$schema` at the top of the weave gives an editor completion. A weave's file ends in `.stol.json`.
