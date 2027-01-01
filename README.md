@@ -1,22 +1,43 @@
 # is-it-too-big
 
-`is-it-too-big` is a weave: one file of weavecode a stol reads, holds records for, and moves as the file says. It answers one question about a problem that comes to it, and one only: is it too big to be one change?
+`is-it-too-big` is a weave: one file of weavecode a stol reads, holds records for, and moves as the file says. Every change request that comes to it is judged here, and the question is one: can it be one change?
 
-Every problem that arrives is judged. The answer is one of two. Too big rests `returned`, with the reasons on the record, and whoever sent it takes it to the weave that splits it. Not too big rests `finished`, with what was counted kept on the record.
+## The two rules
 
-The decision is made by counting, so the whole weave costs nothing and waits for nothing: no model is asked, no clock is read, no network is reached.
+**Rule 1 — one purpose.** A request that asks for more than one purpose is too big. One purpose is one of five, and the list is closed: code moved with nothing a test can see changed; one new behaviour with its tests; one fix with its test; a dependency added or moved; a document. This rule reads the request alone: no code, no repository.
 
-## The three counts, in order
+**Rule 2 — the code holds it.** A request that cannot be made without breaking a rule the codebase states about its own shape is a reshape needed. It reads the places the request names and the codebase's own rules of shape: each part's pattern, who may reach whom, what a part may not do.
 
-| state | what it counts | the line |
+Neither rule reads what the request declares about itself. A declared size and a declared dependency are never taken on trust, because a request that tells on itself can also leave something out.
+
+## The three outcomes
+
+| outcome | rests | what it means | the remedy |
+|---|---|---|---|
+| `fit` | `finished` | one purpose, and the code holds it | go on to the weave that does the work |
+| `too-big` | `returned` | more than one purpose | the sender splits it into lanes |
+| `reshape-needed` | `failed` | one purpose, and the code cannot hold it | an ADR, then the reshape, then the request |
+
+`reshape-needed` is a failure and not a refusal, because the sender cannot fix it by saying more. And it is the debt ledger: every one of them names a reshape the codebase wants, and the count says where the architecture is taxing the work.
+
+A request that changes no code has no shape to hold, so rule 2 does not bind it. That is what the purpose decides.
+
+## The states
+
+| state | command | what it does |
 |---|---|---|
-| `checking` | the size the sender declared, and the paths it named | XS or S, and 8 paths or fewer |
-| `counting` | the diff at the record's commit, against its base: the changed lines of code with tests set aside, and the files it touches | 8 files or fewer |
-| `weighing` | the changed lines of code against the house's number | 300, unless the record says in one sentence why it is still one purpose |
+| `one-purpose` | `take one-purpose` | the start; rule 1, the request alone |
+| `waiting-one-purpose` | none | a limit at rule 1; waits an hour |
+| `one-purpose-again` | `take one-purpose` | rule 1's command was cut off; one more run |
+| `holds-the-shape` | `take holds-the-shape` | rule 2, the request and the code at its named places |
+| `waiting-holds-the-shape` | none | a limit at rule 2; waits an hour |
+| `holds-the-shape-again` | `take holds-the-shape` | rule 2's command was cut off; one more run |
+| `fit` | none, rests `finished` | one purpose, and the code holds it |
+| `too-big` | none, rests `returned` | more than one purpose; back to be split |
+| `reshape-needed` | none, rests `failed` | one purpose, and the architecture blocks it |
+| `broken` | none, rests `failed` | a command could not run; nothing decided |
 
-`checking` is the free one and the first, and it reads a claim. `counting` reads the diff, which cannot lie, so it can overrule the claim. `weighing` holds the exception the org's spec gives: a change over the number goes on when it is still one purpose, and the record says why.
-
-A count that could not be taken decides nothing. The record goes to `broken` and rests `failed`, because a fault of the run is never a verdict on the problem.
+`waiting-` and `-again` exist because weavecode has no `retry` yet. stol agreed to one (decision 0023, point 8) and the design loop wrote the brief for it (`weave-design-loop/work/for-stoe/27.1`). When it lands, four states go and each state's ways out carry `{ "retry": "1h" }` instead.
 
 ## What is here
 
@@ -24,22 +45,27 @@ A count that could not be taken decides nothing. The record goes to `broken` and
 |---|---|
 | `is-it-too-big.stol.json` | the weave |
 | `cases/` | the cases `stol test` runs: one JSON file a case |
-| `leaves/` | the command of each call the weave names, one file a call (not written yet) |
-| `lib/` | what the leaves share, a script or a library (empty) |
-| `guidelines/` | the guidelines a weave's checks read (empty) |
-| `prompts/` | the prompt of each state that asks a model (empty) |
+| `guidelines/too-big.tsv` | the two rules, each with the spec rule it comes from |
+| `leaves/` | the command of each call the weave names |
+| `is-it-too-big.json` | the threading: the port, the data, the leaves, and the adapter that hears a verdict |
+| `test/` | the fixture codebase, and the stand-in index that answers from it |
+| `work/` | what is built, what is assumed, and the map |
+| `LANES.md` | the lanes, in one table |
 
-The weave names three calls, `declared`, `diff` and `weigh`. Their leaves are not written yet, so the weave passes its own cases and runs nothing. That is the next brief.
+## What is not real yet
+
+The two leaves are stand-ins. Both answer from a `stub` field on the record, so the weave runs and decides nothing. No model is reached and no code index is asked. `LANES.md` says what closes that.
 
 ## Check it, and run it
 
 ```sh
 stol check is-it-too-big.stol.json
-stol test cases
-stol is-it-too-big.stol.json
+stol check --host is-it-too-big.json
+stol test cases/*.json
+stol --host is-it-too-big.json
 ```
 
-`stol check` prints every fault and exits 0 when there is none. `stol test` runs each case with no command run and no wait. `stol is-it-too-big.stol.json` serves the weave on 127.0.0.1:3000.
+`stol check` prints every fault and exits 0 when there is none. `stol test` runs each case with no command run and no wait. `stol --host` serves the weave on the port the threading names.
 
 ## The language
 
