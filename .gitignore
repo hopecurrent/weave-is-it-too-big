@@ -2,3 +2,6 @@
 *.journal
 *.journal.lock
 verdicts.log
+
+# secrets — never committed
+.env

@@ -51,6 +51,20 @@ MODEL="${MODEL:-gpt-oss:20b}"
 LOOM_URL="${CLICKHOUSE_LOOM_URL:-}"
 LOOM_TOKEN="${CLICKHOUSE_LOOM_TOKEN:-}"
 
+# Source .env if it exists, so a person drops their keys in one file and the
+# test reads them without exporting anything by hand. The file is gitignored.
+if [ -f "$ROOT/.env" ]; then
+  set -a
+  . "$ROOT/.env"
+  set +a
+  # Re-read after .env may have set them.
+  MODEL_URL="${MODEL_URL:-}"
+  MODEL_KEY="${MODEL_KEY:-na}"
+  MODEL="${MODEL:-gpt-oss:20b}"
+  LOOM_URL="${CLICKHOUSE_LOOM_URL:-}"
+  LOOM_TOKEN="${CLICKHOUSE_LOOM_TOKEN:-}"
+fi
+
 # skip <why> — a run that cannot happen here, said once and exited 0. The line
 # on stdout is fixed, so a caller can key off it; the reason goes to stderr.
 skip() {
@@ -79,6 +93,7 @@ fi
 # One real model call, so a dead or starved endpoint skips instead of running
 # the gate against a model that never answers. Ten seconds is the budget.
 probe=$(curl -sS --max-time 10 \
+  -H "Authorization: Bearer $MODEL_KEY" \
   -H 'Content-Type: application/json' \
   -d "{\"model\":\"$MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}],\"stream\":false}" \
   "$MODEL_URL/v1/chat/completions" 2>/dev/null) || skip "the model call did not answer within 10s"
