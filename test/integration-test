@@ -1,0 +1,193 @@
+#!/bin/sh
+# test/integration-test — the tightened prompts, proved against a real model.
+#
+# The weave judges a change request here, and its two rules are the leaves
+# `leaves/one-purpose` and `leaves/holds-the-shape`. The cases under `cases/`
+# run those leaves as stand-ins, so they prove the weave's plumbing and nothing
+# about the prompts. This test is the other half: it starts a real stol, posts
+# three requests whose outcomes the prompts must name, and reads each record's
+# state back.
+#
+#   1. "Rename the size_of function to measure"                          -> fit
+#      one purpose, and the code holds it.
+#   2. "Add a status field to the Report struct AND fix the size_of function"
+#                                                                       -> too-big
+#      the sentence is joined by AND, so it names two purposes.
+#   3. "Make the size_of function read its threshold from a config file on disk"
+#                                                                       -> reshape-needed
+#      one purpose, and the domain holds no IO, so the code cannot hold it.
+#
+# It reaches a model and the code index, so it needs both in the environment:
+#
+#   MODEL_URL               the model base URL, e.g. http://localhost:11434
+#   MODEL_KEY               the model key; `na` is what a local Ollama accepts
+#   MODEL                   the model id, e.g. gpt-oss:20b
+#   CLICKHOUSE_LOOM_URL     the Loom base URL, e.g. http://localhost:7777
+#   CLICKHOUSE_LOOM_TOKEN   the bearer token for that Loom
+#
+# MODEL_URL, MODEL_KEY and MODEL fall back to the desk's Ollama defaults. When
+# the model endpoint is not there, or the first test call does not answer within
+# ten seconds (a machine with no model, or one starved of the GPU), the test
+# skips and exits 0. It never fails for a missing model.
+#
+# The `loom` CLI must be on PATH, and `stol`, `jq` and `curl` with it.
+
+set -u
+
+HERE=$(cd "$(dirname "$0")" && pwd -P)
+ROOT=$(cd "$HERE/.." && pwd -P)
+HOST_FILE="$ROOT/is-it-too-big.json"
+
+PORT=4299
+DATA="$ROOT/itb-integration-test.journal"
+LOG="${TMPDIR:-/tmp}/itb-integration-test.stol.log"
+REPO=hopecurrent/weave-is-it-too-big
+
+# The model endpoint, held in the environment. The Ollama defaults are named
+# above; a caller that wants the desk's Ollama exports MODEL_URL itself.
+MODEL_URL="${MODEL_URL:-}"
+MODEL_KEY="${MODEL_KEY:-na}"
+MODEL="${MODEL:-gpt-oss:20b}"
+LOOM_URL="${CLICKHOUSE_LOOM_URL:-}"
+LOOM_TOKEN="${CLICKHOUSE_LOOM_TOKEN:-}"
+
+# skip <why> — a run that cannot happen here, said once and exited 0. The line
+# on stdout is fixed, so a caller can key off it; the reason goes to stderr.
+skip() {
+  echo "skipped: model too slow or unavailable"
+  [ -n "${1:-}" ] && echo "  ($1)" >&2
+  exit 0
+}
+
+for tool in curl jq stol loom; do
+  command -v "$tool" >/dev/null 2>&1 || skip "$tool is not on PATH"
+done
+
+# ── the model, and the index ──────────────────────────────────────────────
+# No MODEL_URL means no endpoint was named: fall back to the desk's Ollama and
+# require it to answer, so a machine with nothing running skips rather than
+# fails.
+if [ -z "$MODEL_URL" ]; then
+  MODEL_URL="http://localhost:11434"
+  curl -fsS --max-time 5 "$MODEL_URL/v1/models" >/dev/null 2>&1 \
+    || skip "no MODEL_URL, and no Ollama at $MODEL_URL"
+fi
+
+[ -n "$LOOM_URL" ] || skip "CLICKHOUSE_LOOM_URL is not set"
+[ -n "$LOOM_TOKEN" ] || skip "CLICKHOUSE_LOOM_TOKEN is not set"
+
+# One real model call, so a dead or starved endpoint skips instead of running
+# the gate against a model that never answers. Ten seconds is the budget.
+probe=$(curl -sS --max-time 10 \
+  -H 'Content-Type: application/json' \
+  -d "{\"model\":\"$MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}],\"stream\":false}" \
+  "$MODEL_URL/v1/chat/completions" 2>/dev/null) || skip "the model call did not answer within 10s"
+printf '%s' "$probe" | jq -e '.choices' >/dev/null 2>&1 || skip "the model answered nothing usable"
+
+# ── start the stol host ────────────────────────────────────────────────────
+# It gets its own data file, so a run never fights another stol for the repo's
+# journal and never leaves records in it.
+rm -f "$DATA" "$DATA.lock" "$DATA.journal.lock" "$LOG"
+
+# A leaf reads MODEL_URL and the Loom address from the environment of the
+# process that starts stol, so they are exported here.
+MODEL_URL="$MODEL_URL" MODEL_KEY="$MODEL_KEY" MODEL="$MODEL" \
+  CLICKHOUSE_LOOM_URL="$LOOM_URL" CLICKHOUSE_LOOM_TOKEN="$LOOM_TOKEN" \
+  stol --host "$HOST_FILE" --port "$PORT" --data "$DATA" >"$LOG" 2>&1 &
+STOL_PID=$!
+
+stop_stol() {
+  [ -n "${STOL_PID:-}" ] || return 0
+  kill "$STOL_PID" 2>/dev/null || true
+  # A native Windows stol can outlive the bash job handle, so fall back to the
+  # pid listening on the port.
+  i=0
+  while [ "$i" -lt 10 ]; do
+    curl -fsS --max-time 1 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1 || return 0
+    sleep 0.5
+    i=$((i + 1))
+  done
+  pid=$(netstat -ano 2>/dev/null | grep "127.0.0.1:$PORT " | grep -i listening \
+    | awk '{print $NF}' | head -1)
+  if [ -n "$pid" ]; then
+    powershell -NoProfile -Command "Stop-Process -Id $pid -Force" 2>/dev/null || true
+  fi
+}
+trap 'stop_stol' EXIT INT TERM
+
+up=0
+i=0
+while [ "$i" -lt 60 ]; do
+  if curl -fsS --max-time 1 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
+    up=1
+    break
+  fi
+  sleep 1
+  i=$((i + 1))
+done
+if [ "$up" != 1 ]; then
+  echo "FAIL the stol host did not start on port $PORT; its log:"
+  sed 's/^/  /' "$LOG" 2>/dev/null
+  exit 1
+fi
+
+# ── one request, one expected state ───────────────────────────────────────
+passed=0
+failed=0
+
+check() {
+  label=$1
+  want=$2
+  request=$3
+
+  body=$(jq -nc --arg r "$request" --arg repo "$REPO" '{request: $r, repo: $repo}')
+  answer=$(curl -sS --max-time 10 -X POST "http://127.0.0.1:$PORT/records" \
+    -H 'content-type: application/json' --data-binary "$body") || {
+      printf 'FAIL %s  the record was refused\n' "$label"
+      failed=$((failed + 1))
+      return
+    }
+
+  id=$(printf '%s' "$answer" | jq -r '.id // empty' 2>/dev/null)
+  if [ -z "$id" ]; then
+    printf 'FAIL %s  no id came back: %s\n' "$label" "$answer"
+    failed=$((failed + 1))
+    return
+  fi
+
+  state=""
+  i=0
+  while [ "$i" -lt 60 ]; do
+    state=$(curl -s --max-time 5 "http://127.0.0.1:$PORT/records/$id" \
+      | jq -r '.state // empty' 2>/dev/null)
+    case "$state" in
+      fit | too-big | reshape-needed | broken) break ;;
+    esac
+    sleep 1
+    i=$((i + 1))
+  done
+
+  if [ "$state" = "$want" ]; then
+    printf 'ok   %s  state=%s\n' "$label" "$state"
+    passed=$((passed + 1))
+  else
+    printf 'FAIL %s  want state=%s, got state=%s\n' "$label" "$want" "${state:-<none>}"
+    failed=$((failed + 1))
+  fi
+}
+
+echo "== the gate against $MODEL at $MODEL_URL =="
+check "one-purpose-fits" fit \
+  "Rename the size_of function to measure"
+check "two-purposes-is-too-big" too-big \
+  "Add a status field to the Report struct AND fix the size_of function"
+check "the-code-cannot-hold-it" reshape-needed \
+  "Make the size_of function read its threshold from a config file on disk"
+
+echo "== $passed passed, $failed failed =="
+
+stop_stol
+trap - EXIT INT TERM
+rm -f "$DATA" "$DATA.lock" "$DATA.journal.lock"
+
+[ "$failed" -eq 0 ]
