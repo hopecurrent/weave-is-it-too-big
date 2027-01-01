@@ -1,0 +1,110 @@
+#!/bin/sh
+# scripts/load-rules — put the weave's rules into loom as one knowledge document.
+#
+# Run once, by a person, by hand. It reads guidelines/too-big.tsv and posts the
+# whole text to loom as one knowledge document, tagged
+# `rules:hopecurrent/weave-is-it-too-big`. The minimizer reads a weave's rules
+# back with that tag, so a rule change the owner accepts reaches the gate.
+#
+# No leaf calls this, and no card runs it: the gate reads its rules from loom,
+# and this is the one step that puts them there. Running it again is safe — the
+# same source_uri adds a version rather than a second document.
+#
+# It needs loom in the environment:
+#
+#   CLICKHOUSE_LOOM_URL     the loom base URL, e.g. http://localhost:7777
+#   CLICKHOUSE_LOOM_TOKEN   the bearer token for that loom
+#
+# Both also come from a `.env` at the repository root when it is there (the file
+# is gitignored). The token must be a writer's.
+#
+# Exit 0 when loom took the document. Exit 1 on any failure, with the reason on
+# stderr.
+
+set -u
+
+HERE=$(cd "$(dirname "$0")" && pwd -P)
+ROOT=$(cd "$HERE/.." && pwd -P)
+GUIDELINES="$ROOT/guidelines/too-big.tsv"
+
+# What the document is called in loom, fixed for this weave.
+ORG=hopecurrent
+NAMESPACE=engineering
+TAG=rules:hopecurrent/weave-is-it-too-big
+TITLE='weave-is-it-too-big rules'
+# source_uri identifies the document, and is stable so a re-run versions it.
+SOURCE_URI=github.com/hopecurrent/weave-is-it-too-big/guidelines/too-big.tsv
+
+# The loom address and token, held in the environment.
+LOOM_URL="${CLICKHOUSE_LOOM_URL:-}"
+LOOM_TOKEN="${CLICKHOUSE_LOOM_TOKEN:-}"
+
+# Source .env if it exists, so a person drops their token in one file and this
+# reads it without exporting anything by hand. The file is gitignored.
+if [ -f "$ROOT/.env" ]; then
+  set -a
+  . "$ROOT/.env"
+  set +a
+  LOOM_URL="${CLICKHOUSE_LOOM_URL:-}"
+  LOOM_TOKEN="${CLICKHOUSE_LOOM_TOKEN:-}"
+fi
+
+die() {
+  echo "load-rules: $1" >&2
+  exit 1
+}
+
+for tool in curl jq; do
+  command -v "$tool" >/dev/null 2>&1 || die "$tool is not installed"
+done
+
+[ -f "$GUIDELINES" ] || die "the guidelines are not at $GUIDELINES"
+[ -n "$LOOM_URL" ] || die "CLICKHOUSE_LOOM_URL is not set"
+[ -n "$LOOM_TOKEN" ] || die "CLICKHOUSE_LOOM_TOKEN is not set"
+
+# Build the body from the file itself. The text is read with cat and handed to
+# jq as a string: jq is a native program here and cannot open an MSYS path like
+# /d/..., which --rawfile would ask it to do.
+content=$(cat "$GUIDELINES") || die "could not read $GUIDELINES"
+body=$(jq -nc \
+  --arg org "$ORG" \
+  --arg namespace "$NAMESPACE" \
+  --arg source_uri "$SOURCE_URI" \
+  --arg title "$TITLE" \
+  --arg tag "$TAG" \
+  --arg content "$content" \
+  '{
+    org: $org,
+    namespace: $namespace,
+    source_uri: $source_uri,
+    title: $title,
+    content: $content,
+    tags: [$tag]
+  }') || die "could not build the body"
+
+url="${LOOM_URL%/}/v1/knowledge.add"
+
+# curl is a native program here and cannot write to an MSYS path, so keep the
+# answer in a shell variable: the trailing line curl appends with -w is the HTTP
+# status. The body goes in on stdin (--data-binary @-), never as an argument: a
+# native curl mangles a non-ASCII argument under MSYS, and the rules carry an
+# em-dash, so an argv body arrives at the server as invalid UTF-8.
+out=$(printf '%s' "$body" | curl -sS -m 30 -w $'\n%{http_code}' \
+  -X POST "$url" \
+  -H "Authorization: Bearer $LOOM_TOKEN" \
+  -H "Content-Type: application/json" \
+  --data-binary @-) || die "could not reach loom at $url (is the server up?)"
+
+http=${out##*$'\n'}
+resp=${out%$'\n'*}
+
+printf '%s' "$resp" | jq . >/dev/null 2>&1 || die "loom answered HTTP $http with no JSON: $resp"
+
+case "$http" in
+  2*) ;;
+  *) die "loom answered HTTP $http: $resp" ;;
+esac
+
+# The answer names the document, so say what was written and where.
+printf '%s\n' "$resp" | jq -r '"loaded \"\(.source_uri)\" into \(.namespace): \(.chunks_created) chunk(s)"'
+exit 0

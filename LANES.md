@@ -19,6 +19,7 @@ commit that changes its row.
 | 12 | test case: two-purpose request refused | open | 11 | — | `cases/` |
 | 13 | test case: shape violation caught | open | 10 | — | `cases/` |
 | 14 | README + LANES cleanup (stale text) | open | — | — | `README.md`, `LANES.md`, `work/README.md` |
+| W3 | the rules loaded into loom | done | — | `work/rule-loading` | `scripts/load-rules`, `README.md` |
 
 Lanes 2, 3, 7c folded into 7a/7b/7d. Lanes 8 and 9 closed with the first real run.
 
