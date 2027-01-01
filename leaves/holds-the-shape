@@ -114,8 +114,8 @@ if [ -z "$extract_reply" ]; then
 fi
 
 extract_clean=$(printf '%s' "$extract_reply" | sed -E 's/^```(json)?[[:space:]]*//; s/```[[:space:]]*$//')
-files=$(printf '%s' "$extract_clean" | jq -r '(.files // [])[]' 2>/dev/null) || files=""
-symbols=$(printf '%s' "$extract_clean" | jq -r '(.symbols // [])[]' 2>/dev/null) || symbols=""
+files=$(printf '%s' "$extract_clean" | jq -r '(.files // [])[]' 2>/dev/null | tr -d '\r') || files=""
+symbols=$(printf '%s' "$extract_clean" | jq -r '(.symbols // [])[]' 2>/dev/null | tr -d '\r') || symbols=""
 
 # ── 2 and 3. read the code and the shape rule ─────────────────────────────
 # The fixture stands in for every repo: resolving the record's `.repo` name to
