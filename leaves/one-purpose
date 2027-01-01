@@ -1,0 +1,37 @@
+#!/bin/sh
+# leaves/one-purpose — a STAND-IN, not the rule.
+#
+# The real leaf asks one small model whether the request asks for one of the five
+# purposes. This stand-in asks nothing: it reads `.stub.one` from the record and
+# answers from it, so the weave's states, guards and rests can be driven for real
+# with no model and no cost.
+#
+# stdin   The record, as JSON.
+# stdout  The record, with what the rule would have put on it.
+# exit    0 when it answered. 1 when the stub is not one it knows, or jq is missing.
+
+set -u
+
+if ! command -v jq >/dev/null 2>&1; then
+    echo "one-purpose: jq is not installed" >&2
+    exit 1
+fi
+
+record=$(cat)
+stub=$(printf '%s' "$record" | jq -r '.stub.one // "one"')
+
+case "$stub" in
+    one)
+        printf '%s' "$record" | jq -c '. + {result: "clean", purpose: "one new behaviour with its tests"}'
+        ;;
+    more)
+        printf '%s' "$record" | jq -c '. + {result: "refused", reasons: ["It asks for one new behaviour and one fix, and one purpose is one lane: split it."]}'
+        ;;
+    waiting)
+        printf '%s' "$record" | jq -c '. + {result: "waiting"}'
+        ;;
+    *)
+        echo "one-purpose: no such stub: $stub" >&2
+        exit 1
+        ;;
+esac

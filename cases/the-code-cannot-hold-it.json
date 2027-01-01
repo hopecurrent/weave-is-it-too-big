@@ -1,0 +1,8 @@
+{ "weave": "../is-it-too-big.stol.json",
+  "why": "A request that asks for one purpose and cannot be made without breaking a rule the codebase states about its own shape is a reshape needed: it rests failed, with the reshape named, because the sender cannot fix it by saying more.",
+  "post": [ {"id": "r", "title": "Read the settings file from the domain", "body": "The domain reads its settings from the settings file.\n\n## Done when\n\n- the domain has the settings.", "touches": ["crates/domain/src/settings.rs"], "repo": "hopecurrent/stol", "base": "main"} ],
+  "answers": {
+    "one-purpose": { "r": [ {"set": {"purpose": "one new behaviour with its tests"}} ] },
+    "holds-the-shape": { "r": [ {"set": {"result": "reshape-needed", "needs": "Put the read behind a port, so the domain still holds no IO.", "reasons": ["The domain holds no IO, and this asks it to read a file: the read goes behind a port first."]}} ] }
+  },
+  "expect": { "r": {"trace": ["one-purpose", "holds-the-shape", "reshape-needed"], "rests": "failed", "said": ["verdict"], "record": {"result": "reshape-needed"}} } }

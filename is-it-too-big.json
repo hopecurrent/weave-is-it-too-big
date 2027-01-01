@@ -1,0 +1,12 @@
+{
+  "weave": "is-it-too-big.stol.json",
+  "port": 4288,
+  "data": "itb.journal",
+  "leaves": {
+    "one-purpose": { "command": "leaves/one-purpose", "limit": "2m" },
+    "holds-the-shape": { "command": "leaves/holds-the-shape", "limit": "2m" }
+  },
+  "adapters": [
+    { "command": "leaves/hears-verdict", "hears": ["verdict"] }
+  ]
+}

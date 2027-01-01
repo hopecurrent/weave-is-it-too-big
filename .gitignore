@@ -1,0 +1,4 @@
+# the records a stol keeps, and the logs a stand-in writes
+*.journal
+*.journal.lock
+verdicts.log

@@ -1,0 +1,79 @@
+{
+  "$schema": "https://raw.githubusercontent.com/hopecurrent/stol/main/schema/weavecode.schema.json",
+  "weavecode": 0.1,
+  "why": "Every change request that comes to this weave is judged here, and the question is one: can it be one change? Two rules answer it. A request that asks for more than one purpose is too big, and goes back to be split. A request that cannot be made without breaking a rule the codebase states about its own shape is a reshape needed: the architecture is in the way, and that is a failure, not a refusal. Neither rule reads what the request declares about itself.",
+  "start": "one-purpose",
+  "says": { "verdict": ["result", "reasons", "needs"] },
+  "state": {
+    "one-purpose": {
+      "why": "The first rule, and the cheap one: the request alone, no code, no repository. It must ask for one of the five purposes — code moved with nothing a test can see changed; one new behaviour with its tests; one fix with its test; a dependency added or moved; a document. More than one purpose is more than one lane, so the request goes back to be split. A declared size and a declared dependency are never read: a request that tells on itself can also leave something out.",
+      "take": "one-purpose",
+      "move": [
+        { "completed": "too-big", "when": { "eq": ["result", "refused"] }, "say": "verdict" },
+        { "completed": "waiting-one-purpose", "when": { "eq": ["result", "waiting"] } },
+        { "completed": "holds-the-shape" },
+        { "failed": "one-purpose-again", "when": { "any": [{ "eq": [{ "query": "ended" }, "restarted"] }, { "eq": [{ "query": "ended" }, "timeout"] }] } },
+        { "failed": "broken" },
+        { "after": "2m", "go": "one-purpose" }
+      ]
+    },
+    "waiting-one-purpose": {
+      "why": "The request is over a rate limit or a daily limit at the first rule: it waits an hour and is read again.",
+      "move": [{ "after": "1h", "go": "one-purpose" }]
+    },
+    "one-purpose-again": {
+      "why": "The command of the first rule failed, perhaps because a forced shutdown of the stol cut it off: it runs once more, and a second failure goes to broken.",
+      "take": "one-purpose",
+      "move": [
+        { "completed": "too-big", "when": { "eq": ["result", "refused"] }, "say": "verdict" },
+        { "completed": "waiting-one-purpose", "when": { "eq": ["result", "waiting"] } },
+        { "completed": "holds-the-shape" },
+        { "failed": "broken" }
+      ]
+    },
+
+    "holds-the-shape": {
+      "why": "The second rule, and the one that needs the code: the request passed the first rule, so it asks for one thing. Now the places it names are read, and the change is held against the rules the codebase states about its own shape — each part's pattern, who may reach whom, what a part may not do. If the change cannot be made with those rules still holding, the code must be reshaped first, and the reshape is named. That is a failure, not a refusal: the sender cannot fix it by saying more.",
+      "take": "holds-the-shape",
+      "move": [
+        { "completed": "reshape-needed", "when": { "eq": ["result", "reshape-needed"] }, "say": "verdict" },
+        { "completed": "waiting-holds-the-shape", "when": { "eq": ["result", "waiting"] } },
+        { "completed": "fit", "say": "verdict" },
+        { "failed": "holds-the-shape-again", "when": { "any": [{ "eq": [{ "query": "ended" }, "restarted"] }, { "eq": [{ "query": "ended" }, "timeout"] }] } },
+        { "failed": "broken" },
+        { "after": "2m", "go": "holds-the-shape" }
+      ]
+    },
+    "waiting-holds-the-shape": {
+      "why": "The request is over a rate limit or a daily limit at the second rule: it waits an hour and is read again.",
+      "move": [{ "after": "1h", "go": "holds-the-shape" }]
+    },
+    "holds-the-shape-again": {
+      "why": "The command of the second rule failed, perhaps because a forced shutdown of the stol cut it off: it runs once more, and a second failure goes to broken.",
+      "take": "holds-the-shape",
+      "move": [
+        { "completed": "reshape-needed", "when": { "eq": ["result", "reshape-needed"] }, "say": "verdict" },
+        { "completed": "waiting-holds-the-shape", "when": { "eq": ["result", "waiting"] } },
+        { "completed": "fit", "say": "verdict" },
+        { "failed": "broken" }
+      ]
+    },
+
+    "fit": {
+      "why": "The request asks for one purpose and the code holds it: it is one change, and it goes on to the weave that does the work.",
+      "rests": "finished"
+    },
+    "too-big": {
+      "why": "The request asks for more than one purpose, so it is more than one lane. It is back with whoever sent it, with the reasons, to be split.",
+      "rests": "returned"
+    },
+    "reshape-needed": {
+      "why": "The request asks for one purpose and the code cannot hold it: the architecture is in the way, and a rule the codebase states about its own shape must be made true first. The reshape is named on the record. This is a failure, because the sender cannot fix it by saying more: the shape changes through an ADR, then the reshape, then the request.",
+      "rests": "failed"
+    },
+    "broken": {
+      "why": "A rule's command could not run, and the record stopped at it. Nothing was decided about the request.",
+      "rests": "failed"
+    }
+  }
+}

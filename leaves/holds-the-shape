@@ -1,0 +1,33 @@
+#!/bin/sh
+# leaves/holds-the-shape — a STAND-IN, not the rule.
+#
+# The real leaf reads the code memory for the places the request names, reads the
+# codebase's rules of shape, and asks one small model whether the change holds them.
+# This stand-in asks nothing: it reads `.stub.shape` from the record.
+#
+# stdin   The record, as JSON.
+# stdout  The record, with what the rule would have put on it.
+# exit    0 when it answered. 1 when the stub is not one it knows, or jq is missing.
+
+set -u
+
+if ! command -v jq >/dev/null 2>&1; then
+    echo "holds-the-shape: jq is not installed" >&2
+    exit 1
+fi
+
+record=$(cat)
+stub=$(printf '%s' "$record" | jq -r '.stub.shape // "holds"')
+
+case "$stub" in
+    holds)
+        printf '%s' "$record" | jq -c '. + {result: "clean"}'
+        ;;
+    reshape)
+        printf '%s' "$record" | jq -c '. + {result: "reshape-needed", needs: "Put the read behind a port, so the domain still holds no IO.", reasons: ["The domain holds no IO, and this asks it to read a file: the read goes behind a port first."]}'
+        ;;
+    *)
+        echo "holds-the-shape: no such stub: $stub" >&2
+        exit 1
+        ;;
+esac

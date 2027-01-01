@@ -1,0 +1,8 @@
+{ "weave": "../is-it-too-big.stol.json",
+  "why": "A request that asks for one purpose and lands where the code holds it is one change: it passes both rules and rests finished, with the purpose kept on the record.",
+  "post": [ {"id": "r", "title": "Show the size of each work item", "body": "The status command prints XS or S beside each item.\n\n## Done when\n\n- status prints a size beside each item.", "touches": ["leaves/status"], "repo": "hopecurrent/stol", "base": "main"} ],
+  "answers": {
+    "one-purpose": { "r": [ {"set": {"purpose": "one new behaviour with its tests"}} ] },
+    "holds-the-shape": { "r": [ {"set": {}} ] }
+  },
+  "expect": { "r": {"trace": ["one-purpose", "holds-the-shape", "fit"], "rests": "finished", "said": ["verdict"], "record": {"purpose": "one new behaviour with its tests"}} } }

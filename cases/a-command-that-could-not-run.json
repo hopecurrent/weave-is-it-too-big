@@ -1,0 +1,7 @@
+{ "weave": "../is-it-too-big.stol.json",
+  "why": "A rule whose command could not run decides nothing: the record goes to broken and rests failed, because a fault of the run is never a verdict on the request.",
+  "post": [ {"id": "r", "title": "Show the size of each work item", "body": "The status command prints a size.\n\n## Done when\n\n- status prints a size.", "touches": ["leaves/status"], "repo": "hopecurrent/stol", "base": "main"} ],
+  "answers": {
+    "one-purpose": { "r": [ {"ended": "unstarted"} ] }
+  },
+  "expect": { "r": {"trace": ["one-purpose", "broken"], "rests": "failed"} } }

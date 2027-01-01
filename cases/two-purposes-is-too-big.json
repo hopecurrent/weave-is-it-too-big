@@ -1,0 +1,7 @@
+{ "weave": "../is-it-too-big.stol.json",
+  "why": "A request that asks for two purposes is more than one lane: the first rule refuses it and it rests returned, with the reasons, before any code is read.",
+  "post": [ {"id": "r", "title": "Add a flag and fix the crash it hits", "body": "A --dry-run flag is added, and the crash it hits is fixed.\n\n## Done when\n\n- the flag works and the crash is gone.", "touches": ["crates/cli"], "repo": "hopecurrent/stol", "base": "main"} ],
+  "answers": {
+    "one-purpose": { "r": [ {"set": {"result": "refused", "reasons": ["It asks for one new behaviour and one fix, and one purpose is one lane: split it."]}} ] }
+  },
+  "expect": { "r": {"trace": ["one-purpose", "too-big"], "rests": "returned", "said": ["verdict"], "record": {"result": "refused"}} } }

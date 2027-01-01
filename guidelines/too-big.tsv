@@ -1,0 +1,23 @@
+# guidelines/too-big.tsv — the two rules the second state holds a change request to.
+#
+# One rule a line, and both always apply. With two rules there is nothing to choose
+# between, so a rule is not picked by the request's words the way the design loop's
+# guidelines are.
+#
+# Each rule is one sentence a reader can check, and the comment above it says where the
+# rule comes from.
+#
+# A rule is one-sided. A yes means the request is too big, or that the code must be
+# reshaped first. A no means nothing at all: the request may still be too big for a
+# reason no rule here names.
+
+# spec/README.md, git-change-one-purpose-reviewable. spec/WORKING.md gives the five
+# purposes — code moved with nothing a test can see changed; one new behaviour with its
+# tests; one fix with its test; a dependency added or moved; a document — and says that
+# work with more than one purpose is more than one lane.
+A change request that asks for more than one of the five purposes is too big: one purpose is one lane.
+
+# The rules a codebase states about its own shape: each part's pattern
+# (design-named-pattern-per-part, design-pattern-table), who may reach whom (the ports
+# and seams tables, design-port-for-volatile-dependency), and what a part may not do.
+A change request that cannot be made with the codebase's rules of shape still holding is a reshape needed: name the rule that must be made true first.

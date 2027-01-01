@@ -1,0 +1,10 @@
+#!/bin/sh
+# leaves/hears-verdict — the adapter that hears each verdict the weave says.
+#
+# A stand-in for whatever hears a verdict in the real run: it appends each event to
+# verdicts.log, one line each, so the test can see that the verdict was said without
+# asking the stol for the record.
+
+set -u
+cat >> verdicts.log
+echo >> verdicts.log

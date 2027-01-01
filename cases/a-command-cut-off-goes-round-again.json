@@ -1,0 +1,8 @@
+{ "weave": "../is-it-too-big.stol.json",
+  "why": "A command cut off by a forced shutdown of the stol runs once more, and the request then goes through both rules to fit.",
+  "post": [ {"id": "r", "title": "Show the size of each work item", "body": "The status command prints a size.\n\n## Done when\n\n- status prints a size.", "touches": ["leaves/status"], "repo": "hopecurrent/stol", "base": "main"} ],
+  "answers": {
+    "one-purpose": { "r": [ {"ended": "restarted"}, {"set": {"purpose": "one new behaviour with its tests"}} ] },
+    "holds-the-shape": { "r": [ {"set": {}} ] }
+  },
+  "expect": { "r": {"trace": ["one-purpose", "one-purpose-again", "holds-the-shape", "fit"], "rests": "finished", "said": ["verdict"]} } }
