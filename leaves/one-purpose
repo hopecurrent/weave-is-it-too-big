@@ -84,11 +84,21 @@ The five purposes are, exactly:
   - a dependency added or moved
   - a document
 
+The five purposes are exclusive.  A request that asks for one of them cannot
+ask for another: a request that asks for two of them is not one of them.
+
 One rule applies:
 $guide_lines
 
 You answer only the FIRST rule.  Never judge the second rule — another
 leaf judges that one, and it sees the code.
+
+A sentence joined by AND, ALSO, or PLUS names two purposes unless both verbs
+describe the same action.  When the request says two things, refuse it.
+
+Two examples:
+  \"Rename the size_of function to measure\" is one purpose, code moved with nothing a test can see changed.  Answer clean.
+  \"Add a status field to Report AND fix the size_of function\" is two purposes, one new behaviour and one fix.  Refuse it.
 
 Answer as one JSON object, with no other text.
 
@@ -99,7 +109,10 @@ When the request asks for MORE THAN ONE purpose, answer:
   {\"result\": \"refused\", \"reasons\": [\"<a short reason>\"]}
 
 A yes means it is too big.  A no means it might be, might not — the
-second rule is the one that says for certain."
+second rule is the one that says for certain.
+
+If you are unsure whether the request asks for one purpose or two, refuse it.
+A false fit is worse than a false refusal."
 
 # The request is what the record holds under .request or .idea.  Fall back
 # to the whole record when neither is there.

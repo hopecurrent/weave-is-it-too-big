@@ -15,7 +15,7 @@ commit that changes its row.
 | 8 | model address + key in leaf env | done | — | — | Ollama `gpt-oss:20b` |
 | 9 | gate judges for real (first run) | done | — | `main` | three records, all processed |
 | 10 | `holds-the-shape`: mechanical context pattern | open | — | — | `leaves/holds-the-shape`, `design/mechanical-context-pattern.md` |
-| 11 | `one-purpose`: tighten prompt for multi-purpose detection | open | — | — | `leaves/one-purpose` |
+| 11 | `one-purpose`: tighten prompt for multi-purpose detection | done | — | `work/tighten-one-purpose` | `leaves/one-purpose` |
 | 12 | test case: two-purpose request refused | open | 11 | — | `cases/` |
 | 13 | test case: shape violation caught | open | 10 | — | `cases/` |
 | 14 | README + LANES cleanup (stale text) | open | — | — | `README.md`, `LANES.md`, `work/README.md` |
