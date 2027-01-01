@@ -46,6 +46,7 @@ A request that changes no code has no shape to hold, so rule 2 does not bind it.
 | `is-it-too-big.stol.json` | the weave |
 | `cases/` | the cases `stol test` runs: one JSON file a case |
 | `guidelines/too-big.tsv` | the two rules, each with the spec rule it comes from |
+| `design/README.md` | why the gate is what it is: the two rules, the three outcomes, the failure mode, and what is not the gate's |
 | `leaves/` | the command of each call the weave names |
 | `is-it-too-big.json` | the threading: the port, the data, the leaves, and the adapter that hears a verdict |
 | `test/` | the fixture codebase, and the stand-in index that answers from it |
