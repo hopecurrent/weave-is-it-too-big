@@ -105,8 +105,9 @@ things, and the ADR decides which: the codebase needs reshaping, or the rule is 
 
 **The adapter.** stol ships the language word and the seam; the adapter is its own repo, because it
 changes when the service changes. It owns the operations, the org and namespace and agent, the
-token's scope, and the fixture and contract suite it proves itself with. The line is drawn by a
-decision in `hopecurrent/stol`, which is not written yet.
+token's scope, and the fixture and contract suite it proves itself with. [`adapter-line.md`](adapter-line.md)
+beside this file is the full summary. Its home is a decision in `hopecurrent/stol`, which is not
+written yet.
 
 **The context layer.** The blurb store, the batching and the cache ordering are how a request's
 context is assembled before any gate or model sees it. That is the harness's, not this weave's. The
