@@ -1,14 +1,15 @@
 #!/bin/sh
-# leaves/one-purpose — a STAND-IN, not the rule.
+# leaves/one-purpose — the first rule: one purpose.
 #
-# The real leaf asks one small model whether the request asks for one of the five
-# purposes. This stand-in asks nothing: it reads `.stub.one` from the record and
-# answers from it, so the weave's states, guards and rests can be driven for real
-# with no model and no cost.
+# Reads the record on stdin and judges whether the request asks for one of the
+# five purposes.  With a `.stub.one` field the leaf answers from it, so the
+# weave can be driven with no model and no cost.  Without one it makes a real
+# model call and expects a JSON answer with `result` ("clean" or "refused")
+# and `purpose` (a string) or `reasons` (an array of strings).
 #
 # stdin   The record, as JSON.
-# stdout  The record, with what the rule would have put on it.
-# exit    0 when it answered. 1 when the stub is not one it knows, or jq is missing.
+# stdout  The record, with the leaf's fields merged in.
+# exit    0 when it answered.  1 when a tool is missing or the call failed.
 
 set -u
 
@@ -18,20 +19,143 @@ if ! command -v jq >/dev/null 2>&1; then
 fi
 
 record=$(cat)
-stub=$(printf '%s' "$record" | jq -r '.stub.one // "one"')
+stub=$(printf '%s' "$record" | jq -r '.stub.one // ""')
 
-case "$stub" in
-    one)
-        printf '%s' "$record" | jq -c '. + {result: "clean", purpose: "one new behaviour with its tests"}'
-        ;;
-    more)
-        printf '%s' "$record" | jq -c '. + {result: "refused", reasons: ["It asks for one new behaviour and one fix, and one purpose is one lane: split it."]}'
-        ;;
-    waiting)
-        printf '%s' "$record" | jq -c '. + {result: "waiting"}'
-        ;;
-    *)
-        echo "one-purpose: no such stub: $stub" >&2
-        exit 1
-        ;;
-esac
+# ── stand-in ──────────────────────────────────────────────────────────────
+if [ -n "$stub" ]; then
+    case "$stub" in
+        one)
+            printf '%s' "$record" | jq -c '. + {result: "clean", purpose: "one new behaviour with its tests"}'
+            ;;
+        more)
+            printf '%s' "$record" | jq -c '. + {result: "refused", reasons: ["It asks for one new behaviour and one fix, and one purpose is one lane: split it."]}'
+            ;;
+        waiting)
+            printf '%s' "$record" | jq -c '. + {result: "waiting"}'
+            ;;
+        *)
+            echo "one-purpose: no such stub: $stub" >&2
+            exit 1
+            ;;
+    esac
+    exit 0
+fi
+
+# ── real model call ───────────────────────────────────────────────────────
+if ! command -v curl >/dev/null 2>&1; then
+    echo "one-purpose: curl is not installed" >&2
+    exit 1
+fi
+
+model_url="${MODEL_URL:-}"
+model_key="${MODEL_KEY:-}"
+model="${MODEL:-deepseek/deepseek-chat}"
+
+# MODEL_URL is the base, e.g. https://openrouter.ai/api — the leaf appends /v1/chat/completions.
+
+if [ -z "$model_url" ]; then
+    echo "one-purpose: MODEL_URL is not set in the environment" >&2
+    exit 1
+fi
+if [ -z "$model_key" ]; then
+    echo "one-purpose: MODEL_KEY is not set in the environment" >&2
+    exit 1
+fi
+
+# The guidelines are beside this script at ../guidelines/too-big.tsv.
+script_dir=$(cd "$(dirname "$0")" && pwd -P)
+guidelines="$script_dir/../guidelines/too-big.tsv"
+
+if [ ! -f "$guidelines" ]; then
+    echo "one-purpose: the guidelines are not at $guidelines" >&2
+    exit 1
+fi
+
+# Build the system message: the two rules from the guidelines (comments
+# stripped), plus an instruction that says which rule this leaf judges and what
+# shape the answer takes.
+guide_lines=$(grep -v '^#' "$guidelines" | grep -v '^$')
+
+system_msg="You judge whether a change request asks for one of the five purposes.
+The five purposes are, exactly:
+  - code moved with nothing a test can see changed
+  - one new behaviour with its tests
+  - one fix with its test
+  - a dependency added or moved
+  - a document
+
+One rule applies:
+$guide_lines
+
+You answer only the FIRST rule.  Never judge the second rule — another
+leaf judges that one, and it sees the code.
+
+Answer as one JSON object, with no other text.
+
+When the request asks for EXACTLY ONE purpose, answer:
+  {\"result\": \"clean\", \"purpose\": \"<one of the five, word for word>\"}
+
+When the request asks for MORE THAN ONE purpose, answer:
+  {\"result\": \"refused\", \"reasons\": [\"<a short reason>\"]}
+
+A yes means it is too big.  A no means it might be, might not — the
+second rule is the one that says for certain."
+
+# The request is what the record holds under .request or .idea.  Fall back
+# to the whole record when neither is there.
+user_msg=$(printf '%s' "$record" | jq -r '.request // .idea // empty')
+if [ -z "$user_msg" ]; then
+    user_msg="$record"
+fi
+
+# Build the JSON payload.
+payload=$(jq -n \
+    --arg model "$model" \
+    --arg system "$system_msg" \
+    --arg user "$user_msg" \
+    '{
+        model: $model,
+        messages: [
+            {role: "system", content: $system},
+            {role: "user", content: $user}
+        ],
+        stream: false
+    }')
+
+reply=$(curl -sS --max-time 120 \
+    -H "Authorization: Bearer $model_key" \
+    -H "Content-Type: application/json" \
+    -d "$payload" \
+    "$model_url/v1/chat/completions" 2>&1) || {
+    rc=$?
+    echo "one-purpose: the model call failed (curl exit $rc)" >&2
+    printf '%s\n' "$reply" >&2
+    exit 1
+}
+
+# Extract the model's text answer.
+answer=$(printf '%s' "$reply" | jq -r '.choices[0].message.content // empty')
+if [ -z "$answer" ]; then
+    echo "one-purpose: the model answered nothing, or the reply was not what was expected" >&2
+    printf '%s\n' "$reply" >&2
+    exit 1
+fi
+
+# Strip markdown fences if the model wrapped the JSON.
+cleaned=$(printf '%s' "$answer" | sed -E 's/^```(json)?[[:space:]]*//; s/```[[:space:]]*$//')
+
+# Parse the cleaned answer and merge recognised fields into the record.
+judgment=$(printf '%s' "$cleaned" | jq -c '{result, purpose, reasons} // empty' 2>&1) || {
+    echo "one-purpose: the model answered with something that is not the expected JSON" >&2
+    printf '%s\n' "$cleaned" >&2
+    exit 1
+}
+
+if [ -z "$judgment" ]; then
+    echo "one-purpose: the model answer carried none of result, purpose or reasons" >&2
+    printf '%s\n' "$cleaned" >&2
+    exit 1
+fi
+
+printf '%s' "$record" | jq -c ". + $judgment"
+exit 0

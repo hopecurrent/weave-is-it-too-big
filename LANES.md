@@ -8,7 +8,7 @@ and closes with a commit that changes its row.
 | 1 | the stand-in index and the fixture it answers from | session | done | — | `main` | `test/stand-in-index`, `test/fixture/tiny` |
 | 2 | the contract suite: one suite run against the stand-in, and against a real loom loaded with the same fixture | session | open | 1 | — | `test/contract` |
 | 3 | `lib/loom`: the one door to the code index, its address and token from the environment | session | open | 2 | — | `lib/loom` |
-| 4 | the real `leaves/one-purpose`: one small model call, the rule and the request | session | waiting | 8 | — | `leaves/one-purpose` |
+| 4 | the real `leaves/one-purpose`: one small model call, the rule and the request | session | done | — | `work/real-one-purpose` | `leaves/one-purpose` |
 | 5 | the real `leaves/holds-the-shape`: the code slice and the shape rules, one small model call | session | waiting | 3, 4 | — | `leaves/holds-the-shape` |
 | 6 | the stol decision that draws the adapter line: what ships with stol, what is its own repo | owner | open | — | — | a decision in `hopecurrent/stol` |
 | 7 | the adapter repo: the operations, the org and namespace and agent, the token's scope, and the fixture and the suite it owns | session | waiting | 6 | — | `hopecurrent/loom-adapter` |
