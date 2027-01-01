@@ -73,6 +73,15 @@ if [ -z "$request" ]; then
     request="$record"
 fi
 
+# The raw reply of the last call lands here, so its accounting can be read
+# after the call returns.  A command substitution runs in its own shell, so a
+# variable set inside `ask` would never reach this one.
+reply_file=$(mktemp) || {
+    echo "holds-the-shape: cannot make a temp file for the reply" >&2
+    exit 1
+}
+trap 'rm -f "$reply_file"' EXIT
+
 # ask <system> <user> — one chat call, and the model's text answer on stdout.
 # Returns 1 when the call could not be made, and prints nothing then.
 ask() {
@@ -95,6 +104,7 @@ ask() {
         -H "Content-Type: application/json" \
         -d "$_payload" \
         "$model_url/v1/chat/completions" 2>/dev/null) || return 1
+    printf '%s' "$_reply" > "$reply_file"
     printf '%s' "$_reply" | jq -r '.choices[0].message.content // empty' 2>/dev/null
 }
 
@@ -112,6 +122,8 @@ if [ -z "$extract_reply" ]; then
     echo "holds-the-shape: the extraction model answered nothing" >&2
     exit 1
 fi
+
+extract_tokens=$(jq -r '.usage.total_tokens // 0' < "$reply_file" 2>/dev/null) || extract_tokens=0
 
 extract_clean=$(printf '%s' "$extract_reply" | sed -E 's/^```(json)?[[:space:]]*//; s/```[[:space:]]*$//')
 files=$(printf '%s' "$extract_clean" | jq -r '(.files // [])[]' 2>/dev/null | tr -d '\r') || files=""
@@ -240,6 +252,12 @@ if [ -z "$reply" ]; then
     exit 1
 fi
 
+judge_tokens=$(jq -r '.usage.total_tokens // 0' < "$reply_file" 2>/dev/null) || judge_tokens=0
+
+# The leaf's cost: the extraction call and the judgment call, summed.  A
+# reply that carries no usage counts as nothing.
+tokens_spent=$((extract_tokens + judge_tokens))
+
 # Strip markdown fences if the model wrapped the JSON.
 cleaned=$(printf '%s' "$reply" | sed -E 's/^```(json)?[[:space:]]*//; s/```[[:space:]]*$//')
 
@@ -257,5 +275,5 @@ if [ -z "$result" ]; then
     exit 1
 fi
 
-printf '%s' "$record" | jq -c ". + $judgment"
+printf '%s' "$record" | jq -c --argjson tokens "$tokens_spent" ". + $judgment + {tokens_spent: \$tokens}"
 exit 0
