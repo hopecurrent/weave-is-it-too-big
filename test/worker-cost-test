@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# worker-cost-test — prove `scripts/worker-cost` records the worker's tokens.
+#
+# It writes a verdict memory the way the hears-verdict leaf does, runs
+# `scripts/worker-cost` for that record, reads the memory back with
+# `memory.get`, and checks that `worker_tokens` was added and the verdict's own
+# fields were kept. A second run proves the field is overwritten, not doubled.
+# Everything it writes is deleted on exit.
+#
+# It needs a real loom to talk to:
+#
+#     CLICKHOUSE_LOOM_URL     the loom base URL, e.g. http://localhost:7777
+#     CLICKHOUSE_LOOM_TOKEN   a token that can write and read engineering
+#
+# The verdict is written under agent `design-loop`, the agent the leaf uses, so
+# the reads below use the wildcard agent. The namespace is shared, so the run
+# works under a repository name of its own.
+#
+# Requires: bash, curl, jq.
+set -eu
+
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+SCRIPT="$HERE/scripts/worker-cost"
+PROG=$(basename "$0")
+
+fail() {
+  printf '%s: %s\n' "$PROG" "$1" >&2
+  exit 1
+}
+
+ok() { printf 'ok  %s\n' "$1"; }
+
+[ -n "${CLICKHOUSE_LOOM_URL:-}" ] || fail "CLICKHOUSE_LOOM_URL is not set"
+[ -n "${CLICKHOUSE_LOOM_TOKEN:-}" ] || fail "CLICKHOUSE_LOOM_TOKEN is not set"
+command -v curl >/dev/null 2>&1 || fail "curl is not on PATH"
+command -v jq >/dev/null 2>&1 || fail "jq is not on PATH"
+[ -x "$SCRIPT" ] || fail "$SCRIPT is not executable"
+
+ORG=hopecurrent
+NS=engineering
+LEAF_AGENT=design-loop
+WILDCARD='*'
+
+loom() { # loom <op> <json-body> — POST, print the answer.
+  curl -sS -m 20 -X POST "${CLICKHOUSE_LOOM_URL%/}/v1/$1" \
+    -H "Authorization: Bearer $CLICKHOUSE_LOOM_TOKEN" \
+    -H "Content-Type: application/json" \
+    --data "$2"
+}
+
+STAMP=$(date +%s)-$$
+REPO="worker-cost-test-$STAMP"
+REC_STR="rec-str"
+REC_OBJ="rec-obj"
+KEY_STR="verdict/$REPO/$REC_STR"
+KEY_OBJ="verdict/$REPO/$REC_OBJ"
+KEYS="$KEY_STR $KEY_OBJ"
+cleanup() {
+  for k in $KEYS; do
+    loom memory.delete "$(jq -nc \
+      --arg o "$ORG" --arg n "$NS" --arg a "$WILDCARD" --arg k "$k" \
+      '{org: $o, namespace: $n, agent: $a, memory_key: $k}')" >/dev/null 2>&1 || true
+  done
+}
+trap cleanup EXIT
+
+# --- a verdict as the leaf writes it: the event as one JSON string. ---
+verdict_str=$(jq -nc --arg rec "$REC_STR" --arg run "$STAMP" \
+  '{verdict: "fit", id: $rec, request: "add a helper", files: ["src/a.rs"],
+    tokens_spent: 120, reasons: ["one purpose"], run: $run}')
+set_status=$(loom memory.set "$(jq -nc \
+  --arg o "$ORG" --arg n "$NS" --arg a "$LEAF_AGENT" --arg k "$KEY_STR" --arg v "$verdict_str" \
+  '{org: $o, namespace: $n, agent: $a, memory_key: $k, value: $v}')" | jq -r '.status // empty')
+[ "$set_status" = "active" ] || fail "could not write the string verdict"
+
+# --- and one stored as a JSON object, to prove both shapes are read. ---
+verdict_obj=$(jq -nc --arg rec "$REC_OBJ" --arg run "$STAMP" \
+  '{verdict: "too-big", id: $rec, request: "rename and add", tokens_spent: 300, run: $run}')
+set_status=$(loom memory.set "$(jq -nc \
+  --arg o "$ORG" --arg n "$NS" --arg a "$LEAF_AGENT" --arg k "$KEY_OBJ" --argjson v "$verdict_obj" \
+  '{org: $o, namespace: $n, agent: $a, memory_key: $k, value: $v}')" | jq -r '.status // empty')
+[ "$set_status" = "active" ] || fail "could not write the object verdict"
+ok "wrote two verdict memories (one a JSON string, one a JSON object)"
+
+# --- run worker-cost for the string-typed record ---
+out=$("$SCRIPT" <<<"$(jq -nc --arg repo "$REPO" --arg rec "$REC_STR" \
+  '{repo: $repo, record_id: $rec, tokens_spent: 250}')") \
+  || fail "worker-cost exited non-zero"
+[ "$out" = "wrote worker_tokens 250 to $KEY_STR" ] \
+  || fail "worker-cost printed '$out', expected 'wrote worker_tokens 250 to $KEY_STR'"
+ok "worker-cost ran for the string verdict and printed its key"
+
+# --- read it back: the value stays a string, worker_tokens is added, and the
+#     leaf's own fields are untouched ---
+resp=$(loom memory.get "$(jq -nc \
+  --arg o "$ORG" --arg n "$NS" --arg a "$WILDCARD" --arg k "$KEY_STR" \
+  '{org: $o, namespace: $n, agent: $a, memory_key: $k}')")
+printf '%s' "$resp" | jq -e '.found == true' >/dev/null 2>&1 \
+  || fail "memory.get did not find $KEY_STR: $resp"
+
+vtype=$(printf '%s' "$resp" | jq -r '.value | type')
+[ "$vtype" = "string" ] || fail "the value is a $vtype, expected a JSON string"
+
+got=$(printf '%s' "$resp" | jq -r '.value')
+printf '%s' "$got" | jq -e \
+  --arg rec "$REC_STR" \
+  '.verdict == "fit" and .id == $rec and .tokens_spent == 120
+   and .worker_tokens == 250 and .reasons == ["one purpose"]
+   and .files == ["src/a.rs"]' >/dev/null \
+  || fail "the updated verdict is not what was expected: $got"
+ok "worker_tokens is added and the verdict's own fields are kept"
+
+# --- a second run overwrites the field rather than doubling it ---
+"$SCRIPT" <<<"$(jq -nc --arg repo "$REPO" --arg rec "$REC_STR" \
+  '{repo: $repo, record_id: $rec, tokens_spent: 400}')" >/dev/null \
+  || fail "worker-cost exited non-zero on the second run"
+got=$(loom memory.get "$(jq -nc \
+  --arg o "$ORG" --arg n "$NS" --arg a "$WILDCARD" --arg k "$KEY_STR" \
+  '{org: $o, namespace: $n, agent: $a, memory_key: $k}')" | jq -r '.value')
+[ "$(printf '%s' "$got" | jq -r '.worker_tokens')" = "400" ] \
+  || fail "the second run did not overwrite worker_tokens: $got"
+ok "a second run overwrites worker_tokens"
+
+# --- and the object-typed verdict is read too, staying an object ---
+"$SCRIPT" <<<"$(jq -nc --arg repo "$REPO" --arg rec "$REC_OBJ" \
+  '{repo: $repo, record_id: $rec, tokens_spent: 555}')" >/dev/null \
+  || fail "worker-cost exited non-zero for the object verdict"
+resp=$(loom memory.get "$(jq -nc \
+  --arg o "$ORG" --arg n "$NS" --arg a "$WILDCARD" --arg k "$KEY_OBJ" \
+  '{org: $o, namespace: $n, agent: $a, memory_key: $k}')")
+[ "$(printf '%s' "$resp" | jq -r '.value | type')" = "object" ] \
+  || fail "an object verdict did not stay an object"
+printf '%s' "$resp" | jq -e '.value.worker_tokens == 555 and .value.verdict == "too-big"' >/dev/null \
+  || fail "the object verdict is not what was expected: $resp"
+ok "an object-typed verdict is updated and stays an object"
+
+# --- the failure paths ---
+if printf '' | "$SCRIPT" >/dev/null 2>&1; then
+  fail "an empty stdin should exit 1"
+fi
+if printf 'not json' | "$SCRIPT" >/dev/null 2>&1; then
+  fail "invalid JSON on stdin should exit 1"
+fi
+if jq -nc --arg repo "$REPO" '{repo: $repo, record_id: "x"}' | "$SCRIPT" >/dev/null 2>&1; then
+  fail "an event with no tokens_spent should exit 1"
+fi
+if jq -nc --arg repo "$REPO" '{repo: $repo, tokens_spent: 5}' | "$SCRIPT" >/dev/null 2>&1; then
+  fail "an event with no record_id should exit 1"
+fi
+ok "an empty, non-JSON or incomplete event exits 1"
+
+# --- a verdict that does not exist is a failure, not a silent write ---
+if jq -nc --arg repo "$REPO" \
+  '{repo: $repo, record_id: "no-such-record", tokens_spent: 5}' | "$SCRIPT" >/dev/null 2>&1; then
+  fail "a missing verdict memory should exit 1"
+fi
+ok "a missing verdict memory exits 1"
+
+if [ ! -f "$HERE/.env" ]; then
+  if env -u CLICKHOUSE_LOOM_URL "$SCRIPT" <<<"$(jq -nc --arg repo "$REPO" --arg rec "$REC_STR" \
+    '{repo: $repo, record_id: $rec, tokens_spent: 1}')" >/dev/null 2>&1; then
+    fail "a missing CLICKHOUSE_LOOM_URL should exit 1"
+  fi
+  if env -u CLICKHOUSE_LOOM_TOKEN "$SCRIPT" <<<"$(jq -nc --arg repo "$REPO" --arg rec "$REC_STR" \
+    '{repo: $repo, record_id: $rec, tokens_spent: 1}')" >/dev/null 2>&1; then
+    fail "a missing CLICKHOUSE_LOOM_TOKEN should exit 1"
+  fi
+  ok "a missing URL or token exits 1"
+else
+  printf 'ok  (skipped the missing-env checks: %s supplies the values)\n' "$HERE/.env"
+fi
+
+printf '%s: ok\n' "$PROG"

@@ -80,6 +80,20 @@ The script reads `guidelines/too-big.tsv` and posts the whole text to the loom n
 
 The minimizer reads a weave's rules back with that tag and proposes a change to them, so this step is the one that puts the rules where a rule change can reach the gate.
 
+## Recording the worker's cost
+
+A verdict says what the gate judged; it says nothing about what the worker then spent building the change. `scripts/worker-cost` adds that, so the minimizer's ledger can count what a judgement was worth.
+
+It reads one event on stdin, `{"repo": "…", "record_id": "…", "tokens_spent": 123}`, where `tokens_spent` is the worker's total for the run. It reads the verdict memory at `verdict/<repo>/<record-id>` from loom under the agent `design-loop` — the agent the verdict adapter writes it under — merges `worker_tokens` into the verdict JSON, and writes the memory back under the same key and the same agent. The verdict's own fields are kept.
+
+```sh
+echo '{"repo": "hopecurrent/weave-is-it-too-big", "record_id": "12", "tokens_spent": 4210}' | bash scripts/worker-cost
+```
+
+It reads `CLICKHOUSE_LOOM_URL` and `CLICKHOUSE_LOOM_TOKEN` from the environment, or from the `.env` at the repository root. It exits 0 when the memory was updated, and 1 on any failure. It is a `bash` script.
+
+`test/worker-cost-test` proves it: it writes a verdict the way the adapter does, runs the script, and reads the memory back.
+
 ## The language
 
 A weave is written in weavecode. [The guide](https://github.com/hopecurrent/stol/blob/main/guides/weavecode.md) says the language, and the `$schema` at the top of the weave gives an editor completion. A weave's file ends in `.stol.json`.

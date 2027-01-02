@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+# scripts/worker-cost — add the worker's token cost to a verdict memory.
+#
+# A gate judges one request and the hears-verdict leaf writes a verdict memory
+# `verdict/<repo>/<record-id>` to loom. The worker that then builds the change
+# spends tokens of its own, and when its run is done this script records them on
+# the same memory as `worker_tokens`, so the minimizer's ledger can count what
+# the judgement was worth: what the worker spent, what it wasted on a change the
+# gate passed that later escaped, and what the gate saved.
+#
+# It reads one event as JSON on stdin:
+#
+#   {
+#     "repo":         "hopecurrent/weave-is-it-too-big",
+#     "record_id":    "the gate record id that was judged",
+#     "tokens_spent": 123
+#   }
+#
+# `tokens_spent` is the worker's total token count for the run. The script reads
+# the verdict memory at `verdict/<repo>/<record-id>` under the agent
+# `design-loop` (the agent the leaf writes under), merges `worker_tokens` into
+# the verdict JSON, and writes the memory back under the same key and the same
+# agent. The verdict's own fields are kept as they were.
+#
+# Configuration comes from the environment (a .env at the repository root is
+# sourced first, if present):
+#
+#   CLICKHOUSE_LOOM_URL     the loom base URL, e.g. http://localhost:7777
+#   CLICKHOUSE_LOOM_TOKEN   the bearer token for that loom
+#
+# Exit 0 when the memory was updated. Exit 1 on any failure, with the reason on
+# stderr.
+#
+# Requires: bash, curl, jq.
+set -eu
+
+PROG=$(basename "$0")
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/.." && pwd)
+
+# Source the repository .env, if there is one. `set -a` exports each assignment
+# so the values reach curl and jq as well.
+if [ -f "$ROOT/.env" ]; then
+  set -a
+  # shellcheck disable=SC1091
+  . "$ROOT/.env"
+  set +a
+fi
+
+# The one org, namespace and agent every loom call is made as. A verdict memory
+# is written by the hears-verdict leaf under `design-loop`, so this reads and
+# writes it under the same agent.
+ORG=hopecurrent
+NAMESPACE=engineering
+AGENT=design-loop
+
+# One request's timeout, in seconds.
+TIMEOUT=30
+
+die() {
+  printf '%s: %s\n' "$PROG" "$1" >&2
+  exit 1
+}
+
+# loom <op> <json-body> — POST the body, set LOOM_RESP to the JSON answer. Dies
+# with the reason on stderr on any failure: a server it cannot reach, an HTTP
+# error, or a body that is not JSON.
+loom() {
+  url="${CLICKHOUSE_LOOM_URL%/}/v1/$1"
+  body=$2
+  if ! out=$(curl -sS -m "$TIMEOUT" -w $'\n%{http_code}' \
+    -X POST "$url" \
+    -H "Authorization: Bearer $CLICKHOUSE_LOOM_TOKEN" \
+    -H "Content-Type: application/json" \
+    --data "$body" 2>&1); then
+    die "could not reach loom at $url (is the server up?)"
+  fi
+  http=${out##*$'\n'}
+  resp=${out%$'\n'*}
+  printf '%s' "$resp" | jq -e . >/dev/null 2>&1 \
+    || die "loom answered HTTP $http with no JSON: $resp"
+  case "$http" in
+    2*) ;;
+    *) die "loom answered HTTP $http: $resp" ;;
+  esac
+  LOOM_RESP=$resp
+}
+
+command -v curl >/dev/null 2>&1 || die "curl is not on PATH"
+command -v jq >/dev/null 2>&1 || die "jq is not on PATH"
+[ -n "${CLICKHOUSE_LOOM_URL:-}" ] || die "CLICKHOUSE_LOOM_URL is not set"
+[ -n "${CLICKHOUSE_LOOM_TOKEN:-}" ] || die "CLICKHOUSE_LOOM_TOKEN is not set"
+
+# 1. The event, whole. It arrives on stdin and must be one JSON object.
+event=$(cat) || die "could not read the event from stdin"
+[ -n "$event" ] || die "no event on stdin"
+printf '%s' "$event" | jq -e 'type == "object"' >/dev/null 2>&1 \
+  || die "the event on stdin is not a JSON object"
+
+# 2. The key is built from the event's repo and record id, both required, and
+#    the tokens the worker spent, required and a number.
+repo=$(printf '%s' "$event" | jq -r '.repo // empty')
+record_id=$(printf '%s' "$event" | jq -r '.record_id // empty')
+[ -n "$repo" ] || die "the event has no repo"
+[ -n "$record_id" ] || die "the event has no record_id"
+printf '%s' "$event" | jq -e '.tokens_spent | type == "number"' >/dev/null 2>&1 \
+  || die "the event has no numeric tokens_spent"
+tokens=$(printf '%s' "$event" | jq -r '.tokens_spent')
+
+key="verdict/$repo/$record_id"
+
+# 3. The verdict memory, whole. The leaf wrote it under the design-loop agent.
+get_body=$(jq -nc \
+  --arg org "$ORG" --arg ns "$NAMESPACE" --arg agent "$AGENT" --arg k "$key" \
+  '{org: $org, namespace: $ns, agent: $agent, memory_key: $k}')
+loom memory.get "$get_body"
+
+found=$(printf '%s' "$LOOM_RESP" | jq -r '.found // false')
+[ "$found" = "true" ] || die "no verdict memory at $key"
+
+# 4. The verdict as a value, however it was written: the leaf stores the event
+#    as a JSON string, but a value already stored as an object is read as it is.
+#    The merged value keeps the original type so a later reader sees the same
+#    shape the leaf wrote.
+val_type=$(printf '%s' "$LOOM_RESP" | jq -r '.value | type')
+merged=$(printf '%s' "$LOOM_RESP" | jq -c --argjson t "$tokens" '
+  (.value | if type == "string" then (fromjson? // {}) else . end)
+  | select(type == "object")
+  | . + {worker_tokens: $t}')
+[ -n "$merged" ] || die "the verdict at $key is not a JSON object"
+
+# 5. Write it back under the same key and agent.
+if [ "$val_type" = "string" ]; then
+  set_body=$(jq -nc \
+    --arg org "$ORG" --arg ns "$NAMESPACE" --arg agent "$AGENT" \
+    --arg k "$key" --arg v "$merged" \
+    '{org: $org, namespace: $ns, agent: $agent, memory_key: $k, value: $v}')
+else
+  set_body=$(jq -nc \
+    --arg org "$ORG" --arg ns "$NAMESPACE" --arg agent "$AGENT" \
+    --arg k "$key" --argjson v "$merged" \
+    '{org: $org, namespace: $ns, agent: $agent, memory_key: $k, value: $v}')
+fi
+loom memory.set "$set_body"
+
+printf '%s' "$LOOM_RESP" | jq -e '.status == "active"' >/dev/null 2>&1 \
+  || die "loom did not store the verdict at $key: $LOOM_RESP"
+
+printf 'wrote worker_tokens %s to %s\n' "$tokens" "$key"
+exit 0

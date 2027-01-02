@@ -22,6 +22,7 @@ commit that changes its row.
 | W1 | cost tracking: `tokens_spent` on both leaves | done | — | `work/cost-ledger` | `leaves/one-purpose`, `leaves/holds-the-shape` |
 | W2 | the verdict adapter writes a loom memory, with `verdicts.log` as its fallback | done | — | `work/verdict-adapter` | `leaves/hears-verdict` |
 | W3 | the rules loaded into loom | done | — | `work/rule-loading` | `scripts/load-rules`, `README.md` |
+| W4 | worker cost: `scripts/worker-cost` adds `worker_tokens` to a verdict memory | done | W2 | `work/worker-cost` | `scripts/worker-cost` |
 
 Lanes 2, 3, 7c folded into 7a/7b/7d. Lanes 8 and 9 closed with the first real run.
 
